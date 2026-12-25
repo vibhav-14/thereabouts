@@ -7,7 +7,7 @@ import httpx
 
 from thereabouts.landmarks import known_kind
 from thereabouts.parse import EXAMPLES, tidy, to_steps
-from thereabouts.parse_check import CASES, FRESH, differences
+from thereabouts.parse_check import CASES, MORE, UNSEEN, differences
 from thereabouts.sarvam import Sarvam
 from thereabouts.steps import Directions, End, Landmark, Move
 
@@ -34,6 +34,17 @@ def test_everyday_words_are_not_names():
                                End(Landmark("pharmacy", "Apollo Pharmacy")))
 
 
+def test_proper_name_given_as_a_kind_becomes_a_name():
+    said = Directions(moves=(Move("left", after=Landmark("Toit")),), end=End(Landmark("medical_shop")))
+    assert tidy(said) == Directions(
+        moves=(Move("left", after=Landmark(name="Toit")),), end=End(Landmark("pharmacy")))
+
+
+def test_only_bare_go_straight_is_dropped():
+    moves = (Move("straight"), Move("straight", metres=200), Move("straight", Landmark("bank")), Move("left"))
+    assert tidy(Directions(moves=moves)).moves == moves[1:]
+
+
 def test_a_last_straight_move_becomes_the_end():
     steps = tidy(Directions(None, (Move("left"), Move("straight", metres=200))))
     assert steps == Directions(None, (Move("left"),), End(None, None, 200))
@@ -49,7 +60,7 @@ def test_examples_are_valid_and_kept_apart_from_the_check():
         steps = Directions.from_dict(json.loads(reply))
         marks = [steps.start, *(m.after for m in steps.moves), steps.end and steps.end.near]
         assert all(known_kind(m.kind) == m.kind for m in marks if m and m.kind)
-    assert not {said for said, _ in EXAMPLES} & {said for said, _ in CASES + FRESH}
+    assert not {said for said, _ in EXAMPLES} & {said for said, _ in CASES + MORE + UNSEEN}
 
 
 def test_differences_ignore_spelling_but_not_turns():

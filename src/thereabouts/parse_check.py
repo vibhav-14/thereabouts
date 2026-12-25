@@ -15,7 +15,7 @@ from .sarvam import Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 
 L, M = Landmark, Move
-# Written by hand. None of these sentences may appear in the instructions in parse.py.
+# Used while improving the instructions. None of these sentences may appear in the instructions in parse.py.
 CASES = [
     ("metro se seedha aao, medical shop ke baad left, phir temple ke saamne",
      Directions(L("metro_station"), (M("left", L("pharmacy")),), End(L("temple"), "opposite"))),
@@ -40,8 +40,8 @@ CASES = [
     ("from the hospital go right, then left after the ATM, then 200 metres",
      Directions(L("hospital"), (M("right"), M("left", L("atm"))), End(None, None, 200))),
 ]
-# Written before the instructions were improved on the sentences above, to see if that carries over.
-FRESH = [
+# Also used while improving the instructions.
+MORE = [
     ("mandir se seedha jaake doosra right, phir bakery ke bagal mein",
      Directions(L("temple"), (M("right", nth=2),), End(L("bakery"), "beside"))),
     ("Corner House se right lo, phir 80 metre baad left",
@@ -62,6 +62,53 @@ FRESH = [
      Directions(L("library"), (M("left", nth=3),))),
     ("CMH Road se left lo, phir cinema hall ke peeche",
      Directions(L(None, "CMH Road"), (M("left"),), End(L("cinema"), "behind"))),
+]
+# Never used to improve the instructions. Keep it that way, or this score stops meaning anything.
+UNSEEN = [
+    ("hospital se left, phir pharmacy ke baad doosra right, mandir ke bagal mein",
+     Directions(L("hospital"), (M("left"), M("right", L("pharmacy"), nth=2)), End(L("temple"), "beside"))),
+    ("park ke gate se seedha chalo, bakery ke baad daayein, phir 120 metre",
+     Directions(L("park"), (M("right", L("bakery")),), End(None, None, 120))),
+    ("bus stop se right, phir petrol bunk se left, gym ke saamne",
+     Directions(L("bus_stop"), (M("right"), M("left", L("petrol_pump"))), End(L("gym"), "opposite"))),
+    ("बस स्टॉप से बाएं, फिर मस्जिद के बाद दाएं",
+     Directions(L("bus_stop"), (M("left"), M("right", L("mosque"))))),
+    ("start at the church, go straight and take the second right, it is behind the school",
+     Directions(L("church"), (M("right", nth=2),), End(L("school"), "behind"))),
+    ("Cafe Coffee Day se 250 metre seedha jaake left, bank ke paas",
+     Directions(L("cafe", "Cafe Coffee Day"), (M("left", metres=250),), End(L("bank"), "beside"))),
+    ("100 Feet Road se right lo, phir chashme ki dukaan ke baad left",
+     Directions(L(None, "100 Feet Road"), (M("right"), M("left", L(None, "optical shop"))))),
+    ("school se nikal ke pehla left, phir teesra right",
+     Directions(L("school"), (M("left", nth=1), M("right", nth=3)))),
+    ("ATM ke peeche",
+     Directions(None, (), End(L("atm"), "behind"))),
+    ("फायर स्टेशन से सीधा, सिग्नल से बाएं, होटल के सामने",
+     Directions(L(None, "fire station"), (M("left", L("traffic_signal")),), End(L("hotel"), "opposite"))),
+    ("temple se left, phir bank ke baad right",
+     Directions(L("temple"), (M("left"), M("right", L("bank"))))),
+    ("metro station se seedha aao, signal se right, phir pehla left, clinic ke saamne",
+     Directions(L("metro_station"), (M("right", L("traffic_signal")), M("left", nth=1)), End(L("clinic"), "opposite"))),
+    ("from the mosque take the second left, then right after the bakery",
+     Directions(L("mosque"), (M("left", nth=2), M("right", L("bakery"))))),
+    ("mall ke saamne se right, phir 200 metre baad left, park ke paas",
+     Directions(L("mall"), (M("right"), M("left", metres=200)), End(L("park"), "beside"))),
+    ("पेट्रोल पंप से दाएं, फिर स्कूल के बाद बाएं, मंदिर के पास",
+     Directions(L("petrol_pump"), (M("right"), M("left", L("school"))), End(L("temple"), "beside"))),
+    ("बैंक से दूसरा दाएं, फिर 100 मीटर आगे",
+     Directions(L("bank"), (M("right", nth=2),), End(None, None, 100))),
+    ("Apollo Pharmacy se right lo aur gym ke baad left, church ke peeche",
+     Directions(L("pharmacy", "Apollo Pharmacy"), (M("right"), M("left", L("gym"))), End(L("church"), "behind"))),
+    ("police station se seedha, hospital ke baad left, phir doosra right",
+     Directions(L("police_station"), (M("left", L("hospital")), M("right", nth=2)))),
+    ("start from the bus stop, turn left at the petrol pump, the place is opposite the pharmacy",
+     Directions(L("bus_stop"), (M("left", L("petrol_pump")),), End(L("pharmacy"), "opposite"))),
+    ("80 Feet Road se left, phir supermarket ke baad right",
+     Directions(L(None, "80 Feet Road"), (M("left"), M("right", L("supermarket"))))),
+    ("cafe se right, phir right, phir left, salon ke bagal mein",
+     Directions(L("cafe"), (M("right"), M("right"), M("left")), End(L("salon"), "beside"))),
+    ("post office ke baad left mudo, 50 metre aage bank hai uske saamne",
+     Directions(None, (M("left", L("post_office")),), End(L("bank"), "opposite", 50))),
 ]
 
 
@@ -87,7 +134,7 @@ def differences(got: Directions, want: Directions) -> list[str]:
 
 
 async def main() -> int:
-    limit = asyncio.Semaphore(3)
+    limit = asyncio.Semaphore(2)     # more at once hits Sarvam's rate limit
 
     async def one(sarvam: Sarvam, said: str, want: Directions) -> list[str]:
         async with limit:
@@ -97,12 +144,13 @@ async def main() -> int:
                 return [f"failed: {error or type(error).__name__}"]
 
     async with Sarvam.from_env() as sarvam:
-        results = await asyncio.gather(*(one(sarvam, *case) for case in CASES + FRESH))
-    for (said, _), wrong in zip(CASES + FRESH, results):
+        results = await asyncio.gather(*(one(sarvam, *case) for case in CASES + MORE + UNSEEN))
+    for (said, _), wrong in zip(CASES + MORE + UNSEEN, results):
         print("ok   " if not wrong else "WRONG", said)
         for line in wrong:
             print("       ", line)
-    for name, part in (("first set", results[:len(CASES)]), ("fresh set", results[len(CASES):])):
+    tuned = len(CASES + MORE)
+    for name, part in (("tuned on", results[:tuned]), ("unseen", results[tuned:])):
         print(f"{name}: {sum(not w for w in part)} of {len(part)} completely right")
     return 0
 

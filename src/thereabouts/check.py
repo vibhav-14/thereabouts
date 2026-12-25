@@ -6,21 +6,22 @@ from pathlib import Path
 
 import httpx
 
+from .parse import to_steps
 from .sarvam import Sarvam, SarvamError
-from .steps import SCHEMA, Directions
+from .steps import Directions, End, Landmark, Move
 
 EXAMPLE = "metro se seedha aao, medical shop ke baad left, phir temple ke saamne"
-INSTRUCTIONS = (
-    "Turn spoken directions from India into steps. The kind of a landmark is a short English "
-    "noun such as pharmacy, temple or metro_station. Leave out anything the speaker did not say."
+EXPECTED = Directions(
+    start=Landmark("metro_station"),
+    moves=(Move("left", after=Landmark("pharmacy")),),
+    end=End(near=Landmark("temple"), side="opposite"),
 )
 
 
 async def main() -> int:
     try:
         async with Sarvam.from_env() as sarvam:
-            reply = await sarvam.ask_json(INSTRUCTIONS, EXAMPLE, "directions", SCHEMA)
-            print("Sarvam 105B works:", Directions.from_dict(reply))
+            understood = await to_steps(sarvam, EXAMPLE)
             audio = await sarvam.speak("क्या रास्ते में पेट्रोल पंप आता है?", "hi-IN")
     except (SarvamError, httpx.HTTPError) as error:
         print(error or type(error).__name__, file=sys.stderr)
@@ -29,6 +30,11 @@ async def main() -> int:
     out.mkdir(exist_ok=True)
     (out / "question.wav").write_bytes(audio)
     print(f"Bulbul works: out/question.wav ({len(audio)} bytes)")
+    if understood != EXPECTED:
+        print(f"Sarvam 105B answered, but misread the directions.\n  said: {EXAMPLE}\n"
+              f"  expected: {EXPECTED}\n  got: {understood}", file=sys.stderr)
+        return 1
+    print("Sarvam 105B works, and understood the example directions")
     return 0
 
 
