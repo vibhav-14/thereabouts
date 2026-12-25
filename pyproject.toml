@@ -3,7 +3,12 @@ name = "thereabouts"
 version = "0.1.0"
 description = "Finds a place on the map from spoken, landmark-based directions"
 requires-python = ">=3.12"
-dependencies = ["httpx>=0.27", "websockets>=14"]
+dependencies = [
+    "fastapi>=0.168.5",
+    "httpx>=0.27",
+    "uvicorn>=0.58.0",
+    "websockets>=14",
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]
