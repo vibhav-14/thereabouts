@@ -18,7 +18,9 @@ Working now:
 - the map engine, which takes directions as steps and returns the likely places with a score for each
 - the format that the voice side and the map engine share (`src/thereabouts/steps.py`)
 
-Still to build: the live map page, turning sentences into steps, voice input and the spoken questions.
+Started, but not reliable yet: turning sentences into steps with Sarvam 105B.
+
+Still to build: the live map page, voice input and the spoken questions.
 
 On 600 computer-made routes, with a fifth of the landmarks missing from the map, the engine's typical
 (median) error is 37 m, against 255 m for just searching the starting landmark. Speech is not part of
@@ -40,7 +42,8 @@ uv run pytest
 ```
 
 The tests need no key. To use the Sarvam services, copy `.env.example` to `.env`, paste your key into it,
-and run the check. It makes one small request to Sarvam 105B and one to Bulbul.
+and run the check. It makes one small request to Sarvam 105B and one to Bulbul. If it says that 105B
+misread the directions, your key is fine. That step is not reliable yet.
 
 ```
 uv run python -m thereabouts.check
@@ -59,6 +62,7 @@ uv run python -m thereabouts.check
 
 - `src/thereabouts/sarvam.py`: the calls to Sarvam
 - `src/thereabouts/steps.py`: the shared format
+- `src/thereabouts/sentences.py`: turns what someone said into steps
 - `src/thereabouts/landmarks.py`: matches what people say to kinds and names of places
 - `src/thereabouts/streets.py`: the street network
 - `src/thereabouts/engine.py`: follows and scores the routes that fit

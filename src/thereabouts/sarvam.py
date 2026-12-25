@@ -66,11 +66,17 @@ class Sarvam:
             raise SarvamError(f"{path} returned {response.status_code}: {response.text[:300]}")
         return response.json()
 
-    async def ask_json(self, instructions: str, text: str, name: str, schema: dict) -> dict:
-        """Asks Sarvam 105B for a reply that matches a JSON schema."""
+    async def ask_json(self, instructions: str, text: str, name: str, schema: dict,
+                       examples: Sequence[tuple[str, str]] = ()) -> dict:
+        """Asks Sarvam 105B for a reply that matches a JSON schema.
+
+        examples are pairs of what someone might send and the ideal reply.
+        """
+        shown = [{"role": role, "content": content} for pair in examples
+                 for role, content in zip(("user", "assistant"), pair)]
         data = await self._post("/v2/chat/completions", {
             "model": "sarvam-105b",
-            "messages": [{"role": "system", "content": instructions},
+            "messages": [{"role": "system", "content": instructions}, *shown,
                          {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": name, "strict": True, "schema": schema}},

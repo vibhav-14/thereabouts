@@ -4,11 +4,12 @@ Updated 25 December 2026, night.
 
 Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice and web page.
 
-- Step 1 (repository and environment) is done, except that nobody has run
-  `uv run python -m thereabouts.check` with a real key yet. The Sarvam code has only been tested
-  against fake servers.
+- Step 1 (repository and environment) is done. Sarvam 105B and Bulbul have been called with a real key.
+  Saaras has only been tested against a fake server.
 - Steps 2 and 3 (map data and map engine) are built on the `map-engine` branch.
-- Next: step 4 (live map page) and step 5 (sentences to steps).
+- Step 5 (sentences to steps) is started on the `sentences` branch, in `sentences.py`. It is not
+  reliable enough yet, see below.
+- Next: step 4 (live map page), and finishing step 5.
 
 ## Using the engine from the web page
 
@@ -34,6 +35,19 @@ made the prototype's way, the engine scored 47 m and the prototype 32 m. The pro
 kinds letter for letter, exactly as its routes write them. With that matching the engine scored 35 m.
 We keep the forgiving matching, because speech will not be spelled the way the map is. Compare again
 on real recordings before tuning any further.
+
+## How well 105B reads directions
+
+Measured on the real service, 25 December, with very few phrases, so these are rough:
+
+- The example in `check.py` was read correctly in 3 of the last 5 runs. The same sentence can get
+  different answers, even at temperature 0. The wrong runs put the left turn after the temple.
+- The pin landed within 50 m of where the correct steps put it for 6 of 8 phrases used while writing
+  the instructions, and 5 of 9 new ones.
+- Answers take about 0.3 seconds.
+
+The build plan asks for 36 of 40 phrases read correctly. Ideas not tried yet: ask two or three times
+and take the majority, or send one phrase at a time.
 
 ## Known gaps
 
