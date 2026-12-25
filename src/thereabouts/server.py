@@ -1,24 +1,28 @@
-"""The web server: serves the page, and turns typed directions into dots and a pin.
+"""The web server: serves the page, writes down speech, and turns directions into dots and a pin.
 
     uv run uvicorn thereabouts.server:app --reload
 
-Directions are never stored or logged, because they may describe someone's home.
+Directions and recordings are never stored or logged, because they may describe someone's home.
 """
 
 import asyncio
 import math
+import time
+from collections import deque
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .engine import Answer, MapEngine
 from .parse import to_steps
-from .sarvam import Sarvam, SarvamError
+from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 from .streets import StreetMap
 
@@ -30,16 +34,55 @@ EXAMPLES = (                # real walks through the saved map
     "मिरांडा पब्लिक स्कूल से सीधा, कैम्ब्रिज स्कूल के बाद बाएं, फिर शिव सदन के बाद बाएं, सबरी कैफे के पास",
     "Methodist Church se left, phir Wildcraft ke baad right, King Burger Cafeteria ke paas",
 )
+LONGEST = 45            # seconds of speech
+QUIET = 10              # seconds without any audio before we stop waiting
+PER_VISITOR = 20        # requests a minute. Speaking once takes two
+EVERYONE = 600          # requests an hour, so that strangers cannot use up our credits
+# Names people are likely to say here. Saaras listens out for them, and takes up to 50.
+LOCAL_NAMES = [
+    "Indiranagar Metro Station", "Swami Vivekananda Road", "CMH Road", "100 Feet Road", "80 Feet Road",
+    "12th Main Road", "Indiranagar Double Road", "Jeevan Bhima Nagar", "Halasuru", "Doopanahalli",
+    "Defence Colony", "HAL 2nd Stage", "Thippasandra", "Toit", "Corner House",
+    "Chinmaya Mission Hospital", "ESI Hospital", "Shirdi Sai Baba Temple", "Muthyalamma Temple",
+    "Raghavendra Swamy Mutt", "Sri Krishna Temple", "Methodist Church", "Miranda Public School",
+    "New Horizon Public School", "Cambridge School", "Indiranagar Police Station",
+    "Indiranagar Post Office", "Indiranagar Club", "BDA Complex", "Empire", "Truffles",
+    "Glen's Bakehouse", "Third Wave Coffee", "Starbucks", "Cafe Coffee Day", "Domino's",
+    "Apollo Pharmacy", "MedPlus", "Wildcraft", "The Humming Tree", "Max Mueller Bhavan",
+    "King Burger Cafeteria", "Sabari Cafe", "Shiv Sadan", "Anjappar", "Fatty Bao",
+    "Hole in the Wall Cafe", "Adyar Ananda Bhavan", "Leela Palace", "Sri Udupi Park",
+]
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
+
+
+BUSY = "Too many requests just now. Wait a minute and try again."
 
 
 class Said(BaseModel):
     text: str = Field(min_length=3, max_length=400)
 
 
+class Limit:
+    """Counts requests in memory. Enough for one small server."""
+
+    def __init__(self):
+        self.recent: deque[tuple[float, str]] = deque()
+
+    def allows(self, visitor: str) -> bool:
+        now = time.monotonic()
+        while self.recent and now - self.recent[0][0] > 3600:
+            self.recent.popleft()
+        lately = sum(who == visitor and now - at < 60 for at, who in self.recent)
+        if lately >= PER_VISITOR or len(self.recent) >= EVERYONE:
+            return False
+        self.recent.append((now, visitor))
+        return True
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     app.state.engine = MapEngine(StreetMap.load())
+    app.state.limit = Limit()
     app.state.sarvam = None
     yield
     if app.state.sarvam:
@@ -64,10 +107,10 @@ def start(request: Request) -> dict:
 @app.post("/api/locate")
 async def locate(said: Said, request: Request) -> dict:
     state = request.app.state
+    if not state.limit.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
     try:
-        if state.sarvam is None:
-            state.sarvam = Sarvam.from_env()
-        directions = await to_steps(state.sarvam, said.text)
+        directions = await to_steps(_sarvam(state), said.text)
     except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
         print(f"locate failed: {type(error).__name__}")      # never the directions themselves
         raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
@@ -75,6 +118,64 @@ async def locate(said: Said, request: Request) -> dict:
     if not stages:
         raise HTTPException(422, "No landmark or turn found in that. Start from a place you know, then add the turns.")
     return {"stages": stages}
+
+
+@app.websocket("/api/listen")
+async def listen(socket: WebSocket) -> None:
+    """Takes 16 kHz mono 16-bit audio, then the text "stop". Sends back the words as they are heard."""
+    if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
+        await socket.close(1008)                                # another website is using our server
+        return
+    await socket.accept()
+    state = socket.app.state
+    heard: dict[int, str] = {}
+    if not state.limit.allows(_visitor(socket)):
+        await socket.send_json({"problem": BUSY})
+        await socket.close()
+        return
+    try:
+        async with asyncio.timeout(LONGEST + 15):
+            async for event in _sarvam(state).transcribe_live(_microphone(socket), keyterms=LOCAL_NAMES):
+                heard[event.get("utterance_idx", 0)] = event.get("text", "")
+                await socket.send_json({"text": _joined(heard)})
+        await socket.send_json({"text": _joined(heard), "done": True})
+    except WebSocketDisconnect:
+        return
+    except Exception as error:      # anything else would leave the page waiting for ever
+        print(f"listen failed: {type(error).__name__}")
+        try:
+            await socket.send_json({"problem": "Could not hear that. Try again, or type the directions."})
+        except (WebSocketDisconnect, RuntimeError):
+            return
+    await socket.close()
+
+
+async def _microphone(socket: WebSocket) -> AsyncIterator[bytes]:
+    left = LONGEST * SAMPLE_RATE * 2
+    while left > 0:
+        try:
+            message = await asyncio.wait_for(socket.receive(), QUIET)
+        except TimeoutError:
+            return
+        audio = message.get("bytes")
+        if not audio:               # "stop", or the page was closed
+            return
+        yield audio[:left]
+        left -= len(audio)
+
+
+def _joined(heard: dict[int, str]) -> str:
+    return " ".join(heard[i].strip() for i in sorted(heard)).strip()
+
+
+def _sarvam(state) -> Sarvam:
+    if state.sarvam is None:
+        state.sarvam = Sarvam.from_env()
+    return state.sarvam
+
+
+def _visitor(connection: Request | WebSocket) -> str:
+    return connection.client.host if connection.client else ""
 
 
 def sharpen(streets: StreetMap, said: Directions) -> Directions:

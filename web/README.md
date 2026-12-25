@@ -12,7 +12,11 @@ address it prints. It sends `/api` requests to the server on port 8000.
 
 - `src/thereabouts/server.py`: the server. `GET /api/start` gives the first dots and the examples.
   `POST /api/locate` gives the dots, pin and circle after each phrase.
+  `/api/listen` takes live sound from the microphone and sends back the words.
+- `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle and pin
 - `src/App.tsx`: the panel
 
-Directions are not stored or logged.
+Browsers only allow the microphone on `localhost` or an `https` address.
+
+Directions and recordings are not stored or logged.

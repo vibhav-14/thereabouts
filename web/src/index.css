@@ -41,6 +41,12 @@ body {
   }
 }
 
+/* Grows with the voice, so people can see that they are being heard. */
+.speaking {
+  box-shadow: 0 0 0 calc(var(--level, 0) * 7px) var(--color-signal);
+  transition: box-shadow 100ms linear;
+}
+
 .arrive {
   animation: arrive 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }

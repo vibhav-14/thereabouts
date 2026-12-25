@@ -3,11 +3,12 @@
 import math
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from thereabouts import server
 from thereabouts.engine import MapEngine
-from thereabouts.sarvam import SarvamError
+from thereabouts.sarvam import MAX_KEYTERMS, SarvamError
 from thereabouts.steps import Directions, End, Landmark, Move
 from thereabouts.streets import StreetMap
 
@@ -87,3 +88,75 @@ def test_a_kind_chooses_between_places_that_share_a_name(engine, kind):
 def test_sharpen_leaves_unnamed_and_unknown_landmarks_alone(engine):
     said = Directions(Landmark("temple"), (Move("left", Landmark("temple", "Zyxgarh Qwop")),))
     assert server.sharpen(engine.map, said) == said
+
+
+def test_too_many_requests_are_refused(page, monkeypatch):
+    client, answers = page
+    answers(Directions(Landmark("temple")))
+    monkeypatch.setattr(server, "PER_VISITOR", 2)
+    replies = [client.post("/api/locate", json={"text": "mandir se"}).status_code for _ in range(3)]
+    assert replies == [200, 200, 429]
+    with client.websocket_connect("/api/listen", headers={"origin": "http://testserver"}) as socket:
+        assert socket.receive_json() == {"problem": server.BUSY}
+        assert socket.receive()["type"] == "websocket.close"
+
+
+OURS = {"origin": "http://testserver"}
+
+
+def fake_speech(monkeypatch, *events, error=None):
+    got = []
+
+    async def transcribe_live(self, audio, keyterms=()):
+        got.append(list(keyterms))
+        async for chunk in audio:
+            got.append(chunk)
+        if error:
+            raise error
+        for event in events:
+            yield event
+
+    monkeypatch.setattr(server.Sarvam, "transcribe_live", transcribe_live)
+    return got
+
+
+def test_speech_is_written_down_as_it_is_heard(page, monkeypatch):
+    got = fake_speech(monkeypatch,
+                      {"event": "transcript.partial", "utterance_idx": 0, "text": "Toit"},
+                      {"event": "transcript.final", "utterance_idx": 0, "text": "Toit se left"},
+                      {"event": "transcript.final", "utterance_idx": 1, "text": "phir right"})
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        socket.send_bytes(b"\1\2" * 100)
+        socket.send_text("stop")
+        replies = [socket.receive_json() for _ in range(4)]
+    assert [r["text"] for r in replies] == ["Toit", "Toit se left"] + ["Toit se left phir right"] * 2
+    assert replies[-1]["done"] and got[1:] == [b"\1\2" * 100]
+    assert got[0] == server.LOCAL_NAMES
+
+
+def test_every_name_we_listen_for_is_on_the_map(engine):
+    assert len(server.LOCAL_NAMES) <= MAX_KEYTERMS
+    assert all(engine.map.find(Landmark(name=name)) for name in server.LOCAL_NAMES)
+
+
+def test_very_long_speech_is_cut_off(page, monkeypatch):
+    got = fake_speech(monkeypatch)
+    monkeypatch.setattr(server, "LONGEST", 1)
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        for _ in range(3):
+            socket.send_bytes(bytes(20000))
+        assert socket.receive_json() == {"text": "", "done": True}
+    assert sum(map(len, got[1:])) == 32000
+
+
+def test_a_speech_problem_is_explained_without_details(page, monkeypatch):
+    fake_speech(monkeypatch, error=SarvamError("test-key secret"))
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        socket.send_text("stop")
+        assert "secret" not in socket.receive_json()["problem"]
+
+
+def test_other_websites_cannot_use_our_microphone_line(page):
+    with pytest.raises(WebSocketDisconnect):
+        with page[0].websocket_connect("/api/listen", headers={"origin": "https://example.com"}):
+            pass

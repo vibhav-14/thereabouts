@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { getStart, locate, type Stage, type Start } from './api'
 import { LiveMap } from './LiveMap'
+import { useMic } from './useMic'
 
 const STEP_MS = 1100
 
@@ -12,6 +13,18 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
+  const speak = useRef<HTMLButtonElement>(null)
+
+  const mic = useMic({
+    onText: setText,
+    onDone: (said) => {
+      if (said.length >= 3) find(said)
+      else setProblem('Nothing heard. Try again a little closer to the microphone.')
+    },
+    onProblem: setProblem,
+    onLevel: (level) => speak.current?.style.setProperty('--level', String(Math.min(1, level * 2))),
+  })
+  const talking = mic.state !== 'off'
 
   const load = () => {
     setProblem('')
@@ -29,7 +42,15 @@ export function App() {
   const found = stages.length > 0 && shown === stages.length
   const stage = stages[shown - 1] ?? null
 
-  async function find(said: string) {
+  function talk() {
+    if (mic.state === 'listening') return mic.stop()
+    setText('')
+    setProblem('')
+    mic.start()
+  }
+
+  async function find(text: string) {
+    const said = text.slice(0, 400)
     setText(said)
     setProblem('')
     setBusy(true)
@@ -46,6 +67,7 @@ export function App() {
 
   function submit(event: FormEvent) {
     event.preventDefault()
+    if (talking) return
     if (text.trim().length >= 3 && !busy) find(text.trim())
     else box.current?.focus()
   }
@@ -85,15 +107,34 @@ export function App() {
               }}
               maxLength={400}
               rows={2}
-              placeholder="Toit se left, phir bank ke baad right…"
+              readOnly={talking}
+              placeholder={talking ? 'Listening…' : 'Toit se left, phir bank ke baad right…'}
               className="mt-2 block w-full resize-none rounded-md border-2 border-line bg-field px-3 py-2 text-base placeholder:text-soft focus:border-ink focus:outline-none"
             />
-            <button
-              disabled={busy || !start}
-              className="mt-2 h-12 w-full cursor-pointer rounded-md border-2 border-ink bg-signal text-lg font-bold whitespace-nowrap hover:bg-signal-deep active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft"
-            >
-              {busy ? 'Finding…' : 'Find the place'}
-            </button>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                ref={speak}
+                type="button"
+                onClick={talk}
+                disabled={busy || !start || mic.state === 'starting' || mic.state === 'finishing'}
+                className={`flex h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft ${mic.state === 'listening' ? 'speaking bg-ink text-paper' : 'bg-signal hover:bg-signal-deep'}`}
+              >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  {mic.state === 'listening' ? (
+                    <rect x="4" y="4" width="12" height="12" rx="1.5" />
+                  ) : (
+                    <path d="M10 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3M4 9v1a6 6 0 0 0 5 5.900V19h2v-3.100A6 6 0 0 0 16 10V9h-2v1a4 4 0 0 1-8 0V9z" />
+                  )}
+                </svg>
+                {{ off: 'Speak', starting: 'Starting…', listening: 'Done', finishing: 'Finishing…' }[mic.state]}
+              </button>
+              <button
+                disabled={busy || !start || talking}
+                className="h-14 cursor-pointer rounded-md border-2 border-ink bg-paper text-lg font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft"
+              >
+                {busy ? 'Finding…' : 'Find the place'}
+              </button>
+            </div>
             {problem && (
               <p role="alert" className="mt-2 font-medium text-stop">
                 {problem}{' '}
@@ -112,7 +153,7 @@ export function App() {
                     <li key={said}>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || talking}
                         onClick={() => find(said)}
                         className="w-full cursor-pointer py-2.5 text-left leading-snug underline-offset-4 hover:underline disabled:cursor-default"
                       >
