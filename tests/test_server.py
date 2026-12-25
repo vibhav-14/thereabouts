@@ -160,3 +160,48 @@ def test_other_websites_cannot_use_our_microphone_line(page):
     with pytest.raises(WebSocketDisconnect):
         with page[0].websocket_connect("/api/listen", headers={"origin": "https://example.com"}):
             pass
+
+
+VAGUE = Directions(Landmark("bar", "Toit"), (Move("right", metres=50), Move("left", nth=1)))
+
+
+def test_a_reply_moves_the_dots_and_leads_to_the_next_question(page):
+    client, answers = page
+    answers(VAGUE)
+    first = client.post("/api/locate", json={"text": "Toit se..."}).json()
+    replies, asked = [], []
+    question = first["question"]
+    while question:
+        assert question["kind"] not in asked and question["hindi"] and question["english"].startswith("Is there a")
+        asked.append(question["kind"])
+        replies.append({"kind": question["kind"], "yes": True})
+        body = client.post("/api/answer", json={"steps": first["steps"], "replies": replies}).json()
+        assert body["stage"]["phrase"].startswith("Near a") and body["stage"]["best"]
+        assert body["stage"]["spots"] != first["stages"][-1]["spots"]
+        question = body["question"]
+    assert 1 <= len(asked) <= 3
+
+
+@pytest.mark.parametrize("change", [
+    {"replies": []}, {"replies": [{"kind": "temple", "yes": True}] * 4}, {"replies": [{"kind": "rocket", "yes": True}]},
+    {"steps": {"start": None, "moves": [{"turn": "up", "after": None, "nth": None, "metres": None}], "end": None}},
+    {"steps": {"start": {"kind": None, "name": "x" * 101}, "moves": [], "end": None}}, {"steps": None},
+])
+def test_invalid_replies_are_refused(page, change):
+    good = {"steps": {"start": {"kind": "temple", "name": None}, "moves": [], "end": None},
+            "replies": [{"kind": "bank", "yes": None}]}
+    assert page[0].post("/api/answer", json=good).status_code == 200
+    assert page[0].post("/api/answer", json=good | change).status_code == 422
+
+
+def test_only_our_own_questions_are_spoken_and_each_is_paid_for_once(page, monkeypatch):
+    spoken = []
+
+    async def speak(self, text, language):
+        spoken.append(text)
+        return b"RIFF"
+
+    monkeypatch.setattr(server.Sarvam, "speak", speak)
+    replies = [page[0].get("/api/say", params={"kind": "temple"}) for _ in range(2)]
+    assert [r.content for r in replies] == [b"RIFF"] * 2 and spoken == [server.wording("temple")]
+    assert page[0].get("/api/say", params={"kind": "anything else"}).status_code == 422

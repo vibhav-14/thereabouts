@@ -1,0 +1,80 @@
+"""Measures how much closer the pin gets after each question, on the made-up routes from bench.py.
+
+    uv run python -m thereabouts.questions_check --routes 300 --seed 1
+
+The person who answers knows the real place but is not perfect: some shops there are not on our map, some
+are gone or go unnoticed, people disagree about how close "near" is, and sometimes they are not sure.
+Every number below compares the same routes. Uses no Sarvam credits.
+"""
+
+import argparse
+import math
+import random
+from concurrent.futures import ProcessPoolExecutor
+from statistics import median
+
+from .bench import RouteMaker
+from .engine import MapEngine
+from .questions import MOST_QUESTIONS, Questions, Reply
+from .streets import StreetMap
+
+NOT_SURE = 0.12
+UNNOTICED = 0.12            # it is there, but they say no
+NOT_ON_MAP = 0.10           # they know of one that the map does not have
+CLOSE = (40, 110)           # how far "near" reaches, in metres, differs from person to person
+
+
+def answer_for(streets: StreetMap, end: int, kind: str, near: float, chance: random.Random) -> bool | None:
+    if chance.random() < NOT_SURE:
+        return None
+    here = streets.points[end]
+    there = any(kind in p.kinds and math.dist(here, (p.x, p.y)) <= near for p in streets.places)
+    return chance.random() >= UNNOTICED if there else chance.random() < NOT_ON_MAP
+
+
+def run(seed: int, routes: int, missing: float) -> list[tuple[list[float], int]]:
+    """For each route, metres off after 0, 1, 2 and 3 questions, and how many were asked."""
+    streets = StreetMap.load()
+    engine, questions = MapEngine(streets), Questions(streets)
+    maker, chance = RouteMaker(streets, seed, missing), random.Random(seed + 1)
+    found = []
+    while len(found) < routes:
+        route = maker.make()
+        first = answer = engine.locate(route.directions)
+        if not first.best:
+            continue
+        near, replies, off = chance.uniform(*CLOSE), (), []
+        for step in range(MOST_QUESTIONS + 1):
+            off.append(math.dist(streets.to_metres(answer.best.lat, answer.best.lon), streets.points[route.end]))
+            about = questions.next(answer, route.directions, replies)
+            if about:
+                replies += (Reply(about, answer_for(streets, route.end, about.kind, near, chance)),)
+                answer = questions.narrow(first, replies)
+        found.append((off, len(replies)))
+    return found
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("--routes", type=int, default=300)
+    parser.add_argument("--missing", type=float, default=0.2, help="share of landmarks the map does not have")
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    workers = 3
+    share = [args.routes // workers + (i < args.routes % workers) for i in range(workers)]
+    with ProcessPoolExecutor(workers) as pool:
+        jobs = [pool.submit(run, args.seed * 1000 + i, n, args.missing) for i, n in enumerate(share) if n]
+        found = [r for job in jobs for r in job.result()]
+    asked = [off for off, n in found if n]
+    print(f"{len(found)} routes, a question was asked on {len(asked)}, "
+          f"{sum(n for _, n in found) / max(1, len(asked)):.1f} questions each")
+    for name, rows in (("All routes", [off for off, _ in found]), ("Routes with a question", asked)):
+        print(f"{name:<26}{'median':>9}{'average':>9}{'in 50 m':>9}{'in 100 m':>9}")
+        for step in range(MOST_QUESTIONS + 1):
+            off = [r[step] for r in rows]
+            print(f"  after {step} question{'s' if step != 1 else ' '}      {median(off):>7.0f} m{sum(off) / len(off):>7.0f} m"
+                  f"{sum(m <= 50 for m in off) / len(off):>9.0%}{sum(m <= 100 for m in off) / len(off):>9.0%}")
+
+
+if __name__ == "__main__":
+    main()

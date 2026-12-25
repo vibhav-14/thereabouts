@@ -105,5 +105,5 @@ export function useMic(handlers: Handlers) {
     setState('finishing')
   }
 
-  return { state, start, stop }
+  return { state, start, stop, cancel: end }
 }
