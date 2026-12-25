@@ -1,0 +1,203 @@
+"""The street network: points along every street, how they join, and which places are beside them."""
+
+import json
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from .fetch_map import MAP_FILE, NAMES
+from .landmarks import NameIndex, kinds_of, known_kind
+from .steps import Landmark
+
+SPACING = 20            # metres between points, so places in the middle of a long block count too
+BESIDE = 45             # how far along the street a place still counts as "beside" you
+OFF_STREET = 120        # places further than this from any street are left out
+HALF_RIGHT = 0.35       # "Ganesh temple" matched to another temple, or to Ganesh Jewellers
+
+Step = tuple[int, int, float]       # came from, now at, metres walked
+
+
+@dataclass(frozen=True)
+class Place:
+    name: str
+    kinds: frozenset[str]
+    x: float
+    y: float
+
+
+class StreetMap:
+    def __init__(self, data: dict):
+        self.centre = data["centre"]
+        self._east = 111320 * math.cos(math.radians(self.centre[0]))
+        self.points: list[tuple[float, float]] = []             # metres east and north of the centre
+        self.links: list[set[int]] = []
+        self.streets: list[set[str]] = []                       # names of the streets through a point
+        self._add_streets(data)
+        self._grid = defaultdict(list)
+        for i, (x, y) in enumerate(self.points):
+            self._grid[int(x // BESIDE), int(y // BESIDE)].append(i)
+
+        self.places: list[Place] = []
+        self.beside: list[dict[int, float]] = []                # place -> points, closest scoring 1
+        self.around: list[list[int]] = [[] for _ in self.points]        # point -> places
+        names = []
+        for raw in data["places"]:
+            self._add_place(raw, names)
+        self._place_names = NameIndex(names)
+        self._street_list = sorted({s for here in self.streets for s in here})
+        self._street_names = NameIndex([s, *_initials(s)] for s in self._street_list)
+        self.find = lru_cache(maxsize=2000)(self._find)
+        self.walk = lru_cache(maxsize=50000)(self._walk)
+
+    @classmethod
+    def load(cls, path: Path = MAP_FILE) -> "StreetMap":
+        return cls(json.loads(path.read_text(encoding="utf-8")))
+
+    def to_metres(self, lat: float, lon: float) -> tuple[float, float]:
+        return (lon - self.centre[1]) * self._east, (lat - self.centre[0]) * 110540
+
+    def to_lat_lon(self, x: float, y: float) -> tuple[float, float]:
+        return self.centre[0] + y / 110540, self.centre[1] + x / self._east
+
+    def distance(self, a: int, b: int) -> float:
+        return math.dist(self.points[a], self.points[b])
+
+    # Building the network
+
+    def _add_point(self, xy: tuple[float, float]) -> int:
+        self.points.append(xy)
+        self.links.append(set())
+        self.streets.append(set())
+        return len(self.points) - 1
+
+    def _add_streets(self, data: dict) -> None:
+        ids: dict[int, int] = {}
+        for road in data["roads"]:
+            for node in road["nodes"]:
+                if node not in ids:
+                    ids[node] = self._add_point(self.to_metres(*data["nodes"][str(node)]))
+            for a, b in zip(road["nodes"], road["nodes"][1:]):
+                if a != b:
+                    self._join(ids[a], ids[b], road["name"])
+
+    def _join(self, a: int, b: int, street: str | None) -> None:
+        if b in self.links[a]:
+            return
+        (ax, ay), (bx, by) = self.points[a], self.points[b]
+        parts = max(1, math.ceil(math.dist((ax, ay), (bx, by)) / SPACING))
+        chain = [a]
+        for i in range(1, parts):
+            t = i / parts
+            chain.append(self._add_point((ax + (bx - ax) * t, ay + (by - ay) * t)))
+        chain.append(b)
+        for u, v in zip(chain, chain[1:]):
+            self.links[u].add(v)
+            self.links[v].add(u)
+        if street:
+            for u in chain:
+                self.streets[u].add(street)
+
+    def _add_place(self, raw: dict, names: list[list[str]]) -> None:
+        tags = raw["tags"]
+        kinds = kinds_of(tags)
+        if tags.get("railway") in ("subway", "stop") or not (kinds or "name" in tags):
+            return                                              # tracks and platforms are not landmarks
+        x, y = self.to_metres(raw["lat"], raw["lon"])
+        close = self._points_near(x, y, OFF_STREET + BESIDE)
+        nearest = min(close.values(), default=math.inf)
+        if nearest > OFF_STREET:
+            return
+        place = len(self.places)
+        self.places.append(Place(tags.get("name", ""), kinds, x, y))
+        names.append([tags[k] for k in (*NAMES, "brand") if k in tags])
+        # Measured from the nearest point, so that a big mall set back from the road still counts.
+        self.beside.append({p: math.exp(-((d - nearest) / BESIDE) ** 2)
+                            for p, d in close.items() if d - nearest <= BESIDE})
+        for point in self.beside[-1]:
+            self.around[point].append(place)
+
+    def _points_near(self, x: float, y: float, radius: float) -> dict[int, float]:
+        reach = math.ceil(radius / BESIDE)
+        gx, gy = int(x // BESIDE), int(y // BESIDE)
+        found = {}
+        for i in range(gx - reach, gx + reach + 1):
+            for j in range(gy - reach, gy + reach + 1):
+                for p in self._grid.get((i, j), ()):
+                    d = math.dist(self.points[p], (x, y))
+                    if d <= radius:
+                        found[p] = d
+        return found
+
+    # Reading it
+
+    def _find(self, landmark: Landmark | None) -> dict[int, float] | None:
+        """Points beside the landmark, scored up to 1. None if the map knows nothing like it."""
+        if landmark is None:
+            return None
+        kind = known_kind(landmark.kind)
+        places = {i: HALF_RIGHT if landmark.name else 1.0
+                  for i, p in enumerate(self.places) if kind in p.kinds} if kind else {}
+        points: dict[int, float] = {}
+        if landmark.name:
+            for i, score in self._place_names.find(landmark.name).items():
+                right_kind = kind is None or kind in self.places[i].kinds
+                places[i] = score if right_kind else score * HALF_RIGHT
+            streets = {self._street_list[i]: s
+                       for i, s in self._street_names.find(landmark.name).items()}
+            for point, here in enumerate(self.streets):
+                score = max((streets[s] for s in here if s in streets), default=0.0)
+                if score:
+                    points[point] = score
+        for place, score in places.items():
+            for point, closeness in self.beside[place].items():
+                points[point] = max(points.get(point, 0.0), score * closeness)
+        return points or None
+
+    def points_near(self, point: int, radius: float) -> dict[int, float]:
+        """Points within a straight-line distance, with that distance."""
+        return self._points_near(*self.points[point], radius)
+
+    def bend(self, u: int, v: int, w: int) -> float:
+        """Degrees turned when going u, v, w. Right is positive."""
+        (ux, uy), (vx, vy), (wx, wy) = self.points[u], self.points[v], self.points[w]
+        change = math.atan2(wx - vx, wy - vy) - math.atan2(vx - ux, vy - uy)
+        return (math.degrees(change) + 180) % 360 - 180
+
+    def onward(self, u: int, v: int) -> int | None:
+        """The next point if you keep following the street, or None where you would have to turn."""
+        ways = [w for w in self.links[v] if w != u]
+        if not ways:
+            return None
+        straightest = min(ways, key=lambda w: abs(self.bend(u, v, w)))
+        if len(ways) == 1 or abs(self.bend(u, v, straightest)) < 45:
+            return straightest
+        return None
+
+    def turns(self, u: int, v: int) -> list[tuple[str, int]]:
+        """The side streets at v, as (left or right, next point)."""
+        if len(self.links[v]) < 3:
+            return []
+        bends = [(self.bend(u, v, w), w) for w in self.links[v] if w != u]
+        return [("right" if b > 0 else "left", w) for b, w in bends if 40 < abs(b) < 150]
+
+    def _walk(self, u: int, v: int, limit: float) -> tuple[Step, ...]:
+        """Every point passed when following the street from u through v."""
+        steps, metres = [], self.distance(u, v)
+        while metres <= limit:
+            steps.append((u, v, metres))
+            w = self.onward(u, v)
+            if w is None:
+                break
+            metres += self.distance(v, w)
+            u, v = v, w
+        return tuple(steps)
+
+
+def _initials(street: str) -> list[str]:
+    """"Chinmaya Mission Hospital Road" is "CMH Road" to everyone who lives there."""
+    *words, last = street.split()
+    if len(words) >= 2 and all(w.isalpha() for w in words):
+        return ["".join(w[0] for w in words) + " " + last]
+    return []

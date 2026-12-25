@@ -20,14 +20,25 @@ ROADS = ("primary", "secondary", "tertiary", "residential", "unclassified", "liv
 KINDS = ("amenity", "shop", "tourism", "leisure", "office", "healthcare", "building", "railway",
          "historic")
 NAMES = ("name", "name:en", "name:hi", "name:kn", "alt_name")
+# People use these as landmarks even when the map has no name for them.
+UNNAMED = ("place_of_worship", "fuel", "pharmacy", "hospital", "clinic", "school", "bank", "atm",
+           "police", "post_office", "park", "playground", "marketplace", "subway_entrance",
+           "bus_stop", "traffic_signals")
 # Everything else is dropped, including the phone numbers and emails some places carry.
-KEEP = (*NAMES, *KINDS, "religion", "brand")
+KEEP = (*NAMES, *KINDS, "highway", "religion", "brand")
 
 _AREA = f"around:{RADIUS_M},{CENTRE[0]},{CENTRE[1]}"
 QUERY = f"""[out:json][timeout:60];
 (way({_AREA})[highway~'^({"|".join(ROADS)})(_link)?$'];
- nwr({_AREA})[name][~'^({"|".join(KINDS)})$'~'.'];);
+ nwr({_AREA})[name][~'^({"|".join(KINDS)})$'~'.'];
+ nwr({_AREA})[~'^({"|".join((*KINDS, "highway"))})$'~'^({"|".join(UNNAMED)})$'];);
 out body center;>;out skel qt;"""
+
+
+def _is_place(tags: dict) -> bool:
+    if "name" in tags and any(k in tags for k in KINDS):
+        return True
+    return any(tags.get(k) in UNNAMED for k in (*KINDS, "highway"))
 
 
 def trim(raw: dict) -> dict:
@@ -35,10 +46,10 @@ def trim(raw: dict) -> dict:
     roads, places = [], []
     for element in raw["elements"]:
         tags = element.get("tags", {})
-        if element["type"] == "way" and "highway" in tags:
+        if element["type"] == "way" and tags.get("highway", "").removesuffix("_link") in ROADS:
             roads.append({"id": element["id"], "kind": tags["highway"], "name": tags.get("name"),
                           "oneway": tags.get("oneway"), "nodes": element["nodes"]})
-        elif "name" in tags and any(k in tags for k in KINDS):
+        elif _is_place(tags):
             at = element.get("center", element)
             if "lat" in at:
                 places.append({"id": f"{element['type']}/{element['id']}",

@@ -32,7 +32,7 @@ def test_places_are_inside_the_area():
 
 
 def test_known_place_is_there():
-    assert any("raghavendra hotel" in p["tags"]["name"].lower() for p in MAP["places"])
+    assert any("raghavendra hotel" in p["tags"].get("name", "").lower() for p in MAP["places"])
 
 
 def test_contact_details_are_dropped():

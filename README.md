@@ -14,14 +14,19 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 Working now:
 
 - the environment, tests and Sarvam connection code
-- the map data: 1,292 street sections and 2,291 named places around Indiranagar, Bengaluru
+- the map data: 1,292 street sections and 2,480 places around Indiranagar, Bengaluru
+- the map engine, which takes directions as steps and returns the likely places with a score for each
 - the format that the voice side and the map engine share (`src/thereabouts/steps.py`)
 
-Still to build: the map engine, the live map page, voice input and the spoken questions.
+Still to build: the live map page, turning sentences into steps, voice input and the spoken questions.
 
-An early prototype of the map engine was tested on 300 computer-made routes in this area. Its typical
-(median) error was 28 m, against 233 m for just searching the starting landmark. Speech was not part of
-that test, so expect real directions to be harder.
+On 600 computer-made routes, with a fifth of the landmarks missing from the map, the engine's typical
+(median) error is 37 m, against 255 m for just searching the starting landmark. Speech is not part of
+this test, so expect real directions to be harder. To run it yourself:
+
+```
+uv run python -m thereabouts.bench --routes 600 --seed 7
+```
 
 ## Set up
 
@@ -54,6 +59,10 @@ uv run python -m thereabouts.check
 
 - `src/thereabouts/sarvam.py`: the calls to Sarvam
 - `src/thereabouts/steps.py`: the shared format
+- `src/thereabouts/landmarks.py`: matches what people say to kinds and names of places
+- `src/thereabouts/streets.py`: the street network
+- `src/thereabouts/engine.py`: follows and scores the routes that fit
+- `src/thereabouts/bench.py`: the accuracy test
 - `src/thereabouts/fetch_map.py`: downloads a fresh copy of the map
 - `src/thereabouts/check.py`: checks your key
 - `data/indiranagar.json`: the saved map
