@@ -1,0 +1,162 @@
+"""The web server with a fake 105B and the real map. No network, no key."""
+
+import math
+
+import pytest
+from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+
+from thereabouts import server
+from thereabouts.engine import MapEngine
+from thereabouts.sarvam import MAX_KEYTERMS, SarvamError
+from thereabouts.steps import Directions, End, Landmark, Move
+from thereabouts.streets import StreetMap
+
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+
+@pytest.fixture(scope="module")
+def engine():
+    return MapEngine(StreetMap.load())
+
+
+@pytest.fixture
+def page(monkeypatch):
+    """A client, and a function that sets what 105B answers."""
+    def answers(result):
+        async def fake(_, said):
+            if isinstance(result, Exception):
+                raise result
+            return result
+        monkeypatch.setattr(server, "to_steps", fake)
+
+    monkeypatch.setattr(server.Sarvam, "from_env", classmethod(lambda cls: cls("test-key")))
+    with TestClient(server.app) as client:
+        yield client, answers
+
+
+def test_start_has_a_dot_on_every_junction(page):
+    body = page[0].get("/api/start").json()
+    assert len(body["dots"]) > 1000 and len(body["examples"]) == 3
+
+
+def test_each_phrase_gets_its_own_answer(page):
+    client, answers = page
+    answers(Directions(Landmark("bar", "Toit"), (Move("left", Landmark("pharmacy"), 2),),
+                       End(Landmark("temple"), "opposite")))
+    stages = client.post("/api/locate", json={"text": "Toit se..."}).json()["stages"]
+    assert [s["phrase"] for s in stages] == ["From Toit", "Second left after a pharmacy", "Opposite a temple"]
+    assert all(s["known"] and s["best"] and s["radius"] >= server.SMALLEST_CIRCLE for s in stages)
+
+
+def test_a_landmark_missing_from_the_map_is_marked(page):
+    client, answers = page
+    answers(Directions(Landmark("bar", "Toit"), (Move("left", Landmark(None, "Zyxgarh Qwop")),)))
+    stages = client.post("/api/locate", json={"text": "Toit se..."}).json()["stages"]
+    assert [s["known"] for s in stages] == [True, False]
+
+
+@pytest.mark.parametrize("result, status", [(Directions(), 422), (SarvamError("test-key secret"), 502)])
+def test_problems_are_explained_without_details(page, result, status):
+    client, answers = page
+    answers(result)
+    reply = client.post("/api/locate", json={"text": "hello there"})
+    assert reply.status_code == status and "secret" not in reply.text
+
+
+def test_empty_and_very_long_directions_are_refused(page):
+    for text in ("", "x" * 401):
+        assert page[0].post("/api/locate", json={"text": text}).status_code == 422
+
+
+def test_a_named_place_is_not_drowned_out_by_others_of_its_kind(engine):
+    said = Directions(Landmark("bar", "Toit"))
+    toit = next(p for p in engine.map.places if p.name == "Toit")
+    answer = engine.locate(server.sharpen(engine.map, said))
+    pin = engine.map.to_metres(answer.best.lat, answer.best.lon)
+    assert math.dist(pin, (toit.x, toit.y)) < 100
+    assert server.circle(engine.map, answer) < 150 < server.circle(engine.map, engine.locate(said))
+
+
+@pytest.mark.parametrize("kind", ["metro_station", "police_station"])
+def test_a_kind_chooses_between_places_that_share_a_name(engine, kind):
+    start = server.sharpen(engine.map, Directions(Landmark(kind, "Indiranagar"))).start
+    found = [engine.map.places[i].name for i in engine.map._place_names.find(start.name)]
+    assert found and all(name.endswith(kind.replace("_", " ").title()) for name in found)
+
+
+def test_sharpen_leaves_unnamed_and_unknown_landmarks_alone(engine):
+    said = Directions(Landmark("temple"), (Move("left", Landmark("temple", "Zyxgarh Qwop")),))
+    assert server.sharpen(engine.map, said) == said
+
+
+def test_too_many_requests_are_refused(page, monkeypatch):
+    client, answers = page
+    answers(Directions(Landmark("temple")))
+    monkeypatch.setattr(server, "PER_VISITOR", 2)
+    replies = [client.post("/api/locate", json={"text": "mandir se"}).status_code for _ in range(3)]
+    assert replies == [200, 200, 429]
+    with client.websocket_connect("/api/listen", headers={"origin": "http://testserver"}) as socket:
+        assert socket.receive_json() == {"problem": server.BUSY}
+        assert socket.receive()["type"] == "websocket.close"
+
+
+OURS = {"origin": "http://testserver"}
+
+
+def fake_speech(monkeypatch, *events, error=None):
+    got = []
+
+    async def transcribe_live(self, audio, keyterms=()):
+        got.append(list(keyterms))
+        async for chunk in audio:
+            got.append(chunk)
+        if error:
+            raise error
+        for event in events:
+            yield event
+
+    monkeypatch.setattr(server.Sarvam, "transcribe_live", transcribe_live)
+    return got
+
+
+def test_speech_is_written_down_as_it_is_heard(page, monkeypatch):
+    got = fake_speech(monkeypatch,
+                      {"event": "transcript.partial", "utterance_idx": 0, "text": "Toit"},
+                      {"event": "transcript.final", "utterance_idx": 0, "text": "Toit se left"},
+                      {"event": "transcript.final", "utterance_idx": 1, "text": "phir right"})
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        socket.send_bytes(b"\1\2" * 100)
+        socket.send_text("stop")
+        replies = [socket.receive_json() for _ in range(4)]
+    assert [r["text"] for r in replies] == ["Toit", "Toit se left"] + ["Toit se left phir right"] * 2
+    assert replies[-1]["done"] and got[1:] == [b"\1\2" * 100]
+    assert got[0] == server.LOCAL_NAMES
+
+
+def test_every_name_we_listen_for_is_on_the_map(engine):
+    assert len(server.LOCAL_NAMES) <= MAX_KEYTERMS
+    assert all(engine.map.find(Landmark(name=name)) for name in server.LOCAL_NAMES)
+
+
+def test_very_long_speech_is_cut_off(page, monkeypatch):
+    got = fake_speech(monkeypatch)
+    monkeypatch.setattr(server, "LONGEST", 1)
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        for _ in range(3):
+            socket.send_bytes(bytes(20000))
+        assert socket.receive_json() == {"text": "", "done": True}
+    assert sum(map(len, got[1:])) == 32000
+
+
+def test_a_speech_problem_is_explained_without_details(page, monkeypatch):
+    fake_speech(monkeypatch, error=SarvamError("test-key secret"))
+    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+        socket.send_text("stop")
+        assert "secret" not in socket.receive_json()["problem"]
+
+
+def test_other_websites_cannot_use_our_microphone_line(page):
+    with pytest.raises(WebSocketDisconnect):
+        with page[0].websocket_connect("/api/listen", headers={"origin": "https://example.com"}):
+            pass
