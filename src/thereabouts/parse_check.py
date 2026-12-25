@@ -1,0 +1,111 @@
+"""Measures how often sentences become the right steps. Uses credits: one 105B request per sentence.
+
+    uv run python -m thereabouts.parse_check
+"""
+
+import asyncio
+import sys
+from dataclasses import replace
+
+import httpx
+
+from .landmarks import sound_words
+from .parse import to_steps
+from .sarvam import Sarvam, SarvamError
+from .steps import Directions, End, Landmark, Move
+
+L, M = Landmark, Move
+# Written by hand. None of these sentences may appear in the instructions in parse.py.
+CASES = [
+    ("metro se seedha aao, medical shop ke baad left, phir temple ke saamne",
+     Directions(L("metro_station"), (M("left", L("pharmacy")),), End(L("temple"), "opposite"))),
+    ("Indiranagar metro se 100 metre chalo aur pehla right le lo",
+     Directions(L("metro_station", "Indiranagar"), (M("right", nth=1, metres=100),))),
+    ("petrol pump se left, phir second right, masjid ke peeche",
+     Directions(L("petrol_pump"), (M("left"), M("right", nth=2)), End(L("mosque"), "behind"))),
+    ("start from Apollo Pharmacy, take the third left, it is next to a gym",
+     Directions(L("pharmacy", "Apollo Pharmacy"), (M("left", nth=3),), End(L("gym"), "beside"))),
+    ("मेट्रो स्टेशन से सीधा आओ, मंदिर के बाद दाएं, फिर बैंक के सामने",
+     Directions(L("metro_station"), (M("right", L("temple")),), End(L("bank"), "opposite"))),
+    ("अपोलो फार्मेसी से बाएं मुड़ो और 150 मीटर आगे",
+     Directions(L("pharmacy", "Apollo Pharmacy"), (M("left"),), End(None, None, 150))),
+    ("signal se left lo, dawai ki dukaan ke baad right, school ke paas hai",
+     Directions(L("traffic_signal"), (M("left"), M("right", L("pharmacy"))), End(L("school"), "beside"))),
+    ("police station ke bagal mein",
+     Directions(None, (), End(L("police_station"), "beside"))),
+    ("metro se nikalke ulte haath, phir seedhe haath, cafe ke saamne",
+     Directions(L("metro_station"), (M("left"), M("right")), End(L("cafe"), "opposite"))),
+    ("bus stand se seedha aao, paani ki tanki ke baad left",
+     Directions(L("bus_stop"), (M("left", L(None, "water tank")),))),
+    ("from the hospital go right, then left after the ATM, then 200 metres",
+     Directions(L("hospital"), (M("right"), M("left", L("atm"))), End(None, None, 200))),
+]
+# Written before the instructions were improved on the sentences above, to see if that carries over.
+FRESH = [
+    ("mandir se seedha jaake doosra right, phir bakery ke bagal mein",
+     Directions(L("temple"), (M("right", nth=2),), End(L("bakery"), "beside"))),
+    ("Corner House se right lo, phir 80 metre baad left",
+     Directions(L(None, "Corner House"), (M("right"), M("left", metres=80)))),
+    ("gurudwara ke baad baayein mudna, uske baad 300 metre seedha",
+     Directions(None, (M("left", L("gurudwara")),), End(None, None, 300))),
+    ("स्कूल से दाएं, फिर दूसरा बाएं, अस्पताल के पीछे",
+     Directions(L("school"), (M("right"), M("left", nth=2)), End(L("hospital"), "behind"))),
+    ("take a right at the signal, then a left after the supermarket, opposite the park",
+     Directions(None, (M("right", L("traffic_signal")), M("left", L("supermarket"))), End(L("park"), "opposite"))),
+    ("kirane ki dukaan se left, phir daaru ki dukaan ke saamne",
+     Directions(L("grocery_shop"), (M("left"),), End(L("wine_shop"), "opposite"))),
+    ("Punjab National Bank ke baad right, 100 metre aage",
+     Directions(None, (M("right", L("bank", "Punjab National Bank")),), End(None, None, 100))),
+    ("metro station se bahar nikal ke right, flyover ke baad left, post office ke paas",
+     Directions(L("metro_station"), (M("right"), M("left", L(None, "flyover"))), End(L("post_office"), "beside"))),
+    ("library se teesra left",
+     Directions(L("library"), (M("left", nth=3),))),
+    ("CMH Road se left lo, phir cinema hall ke peeche",
+     Directions(L(None, "CMH Road"), (M("left"),), End(L("cinema"), "behind"))),
+]
+
+
+def _plain(landmark: Landmark | None):
+    if landmark is None:
+        return None
+    generic = {"station", "metro"} if landmark.kind == "metro_station" else set()
+    return landmark.kind, tuple(w for w in sound_words(landmark.name or "") if w not in generic)
+
+
+def differences(got: Directions, want: Directions) -> list[str]:
+    def flat(d: Directions) -> dict:
+        if d.start is None and d.moves and d.moves[0].after:    # "bank ke baad left" starts at the bank
+            d = replace(d, start=d.moves[0].after, moves=(replace(d.moves[0], after=None), *d.moves[1:]))
+        parts = {"start": _plain(d.start), "turns": tuple(m.turn for m in d.moves)}
+        for i, m in enumerate(d.moves, 1):
+            parts |= {f"turn {i} after": _plain(m.after), f"turn {i} nth": m.nth, f"turn {i} metres": m.metres}
+        end = d.end or End()
+        return parts | {"end near": _plain(end.near), "end side": end.side, "end metres": end.metres}
+
+    a, b = flat(got), flat(want)
+    return [f"{k}: got {a.get(k)}, wanted {b.get(k)}" for k in {**b, **a} if a.get(k) != b.get(k)]
+
+
+async def main() -> int:
+    limit = asyncio.Semaphore(3)
+
+    async def one(sarvam: Sarvam, said: str, want: Directions) -> list[str]:
+        async with limit:
+            try:
+                return differences(await to_steps(sarvam, said), want)
+            except (SarvamError, ValueError, httpx.HTTPError) as error:
+                return [f"failed: {error or type(error).__name__}"]
+
+    async with Sarvam.from_env() as sarvam:
+        results = await asyncio.gather(*(one(sarvam, *case) for case in CASES + FRESH))
+    for (said, _), wrong in zip(CASES + FRESH, results):
+        print("ok   " if not wrong else "WRONG", said)
+        for line in wrong:
+            print("       ", line)
+    for name, part in (("first set", results[:len(CASES)]), ("fresh set", results[len(CASES):])):
+        print(f"{name}: {sum(not w for w in part)} of {len(part)} completely right")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
