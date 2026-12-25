@@ -1,8 +1,9 @@
 """Measures how often sentences become the right steps. Uses credits: one 105B request per sentence.
 
-    uv run python -m thereabouts.parse_check                    all of them, about a minute and a half
+    uv run python -m thereabouts.parse_check                    all of them, about two minutes
     uv run python -m thereabouts.parse_check practice final     only the sets named: tuned, unseen,
-                                                                practice, final
+                                                                practice, final, distances,
+                                                                distances_final
 """
 
 import asyncio
@@ -13,7 +14,7 @@ import httpx
 
 from .landmarks import sound_words
 from .parse import to_steps
-from .phrases import FINAL, PRACTICE
+from .phrases import DISTANCES, DISTANCES_FINAL, FINAL, PRACTICE
 from .sarvam import Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 
@@ -114,7 +115,8 @@ UNSEEN = [
      Directions(None, (M("left", L("post_office")),), End(L("bank"), "opposite", 50))),
 ]
 
-SETS = {"tuned": CASES + MORE, "unseen": UNSEEN, "practice": PRACTICE, "final": FINAL}
+SETS = {"tuned": CASES + MORE, "unseen": UNSEEN, "practice": PRACTICE, "final": FINAL,
+        "distances": DISTANCES, "distances_final": DISTANCES_FINAL}
 GAP = 1.05          # seconds between requests. Sarvam allows 60 a minute
 
 
