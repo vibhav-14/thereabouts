@@ -66,6 +66,7 @@ uv run python -m thereabouts.check
 - `src/thereabouts/steps.py`: the shared format
 - `src/thereabouts/parse.py`: turns what someone said into steps
 - `src/thereabouts/parse_check.py`: measures how often those steps are right (uses credits)
+- `src/thereabouts/phrases.py`: 40 of the sentences it uses, with their correct steps
 - `src/thereabouts/landmarks.py`: matches what people say to kinds and names of places
 - `src/thereabouts/streets.py`: the street network
 - `src/thereabouts/engine.py`: follows and scores the routes that fit
