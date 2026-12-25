@@ -1,6 +1,6 @@
 # Where things stand
 
-Updated 25 December 2026, night.
+Updated 26 December 2026.
 
 Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice and web page.
 
@@ -9,7 +9,8 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 - Steps 2 and 3 (map data and map engine) are done.
 - Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
   combined. See below for how reliable it is.
-- Next: step 4 (live map page), then voice input.
+- The live map page, voice input and spoken questions are built. See `web/README.md`.
+- Next: the accuracy test on real people's directions.
 
 ## Using the engine from the web page
 
@@ -77,11 +78,32 @@ Improve the instructions using `CASES`, `MORE`, `PRACTICE` and `DISTANCES`. Leav
 To measure again: `uv run python -m thereabouts.parse_check` (107 small requests, about two minutes), or name
 the sets to run, such as `parse_check practice`. It sends one request a second to stay under the limit.
 
+## Questions when the pin is unsure
+
+`questions.py` picks them. A question can be about a kind of place ("a temple"), a place by name ("HDFC Bank")
+or a street ("CMH Road"). At most three are asked.
+
+Measured on 720 made-up routes with a fifth of the landmarks missing (seeds 81 to 89), same routes and same
+pretend person for both. Seeds 81 to 86 were run before the street names were tidied up (`CALLED`).
+
+| Pin within 50 m | No question | After 1 | After 2 | After 3 | Questions per route |
+|---|---|---|---|---|---|
+| Kinds only (before) | 56% | 61% | 65% | 67% | 1.5 |
+| With names and streets | 56% | 63% | 68% | 71% | 1.7 |
+
+After three questions, names and streets put 49 routes within 50 m that kinds alone did not, and lost 20.
+
+- The pretend person is not sure about 12% of kinds, 30% of names and 20% of streets, and is sometimes wrong.
+  Those numbers are our guesses. Real people decide how much the questions really help.
+- Streets that people do not call by the map's name go in `CALLED`. So far that is only CMH Road.
+- `uv run python -m thereabouts.questions_check` measures again. It needs no key.
+
 ## Known gaps
 
 - "Opposite", "beside" and "behind" all count as "near".
 - "Left after the post office" and "start at the post office, then left" can give pins far apart when there
   are several post offices.
+- "CMH Road" is found, but "C M H Road" is not.
 - Routes ignore one-way streets.
 - The accuracy test has no speech mistakes in it. Step 8 is the honest test.
 

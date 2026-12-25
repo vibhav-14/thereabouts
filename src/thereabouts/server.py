@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from .engine import Answer, MapEngine
 from .parse import to_steps
-from .questions import MOST_QUESTIONS, SPOKEN, Questions, Reply, a_kind, in_english, wording
+from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, wording
 from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 from .streets import StreetMap
@@ -54,6 +54,7 @@ LOCAL_NAMES = [
     "King Burger Cafeteria", "Sabari Cafe", "Shiv Sadan", "Anjappar", "Fatty Bao",
     "Hole in the Wall Cafe", "Adyar Ananda Bhavan", "Leela Palace", "Sri Udupi Park",
 ]
+VOICES_KEPT = 200       # spoken questions kept in memory, so that each is paid for once
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
 
 
@@ -93,8 +94,7 @@ class Steps(BaseModel):
     end: Last | None
 
 
-class OneReply(BaseModel):
-    kind: Literal[tuple(SPOKEN)]
+class OneReply(Mark):
     yes: bool | None
 
 
@@ -124,7 +124,7 @@ class Limit:
 async def _lifespan(app: FastAPI):
     app.state.engine = MapEngine(StreetMap.load())
     app.state.questions = Questions(app.state.engine.map)
-    app.state.voice = {}            # kind -> the question spoken, so that each is paid for once
+    app.state.voice = {}            # landmark -> the question about it, spoken
     app.state.limit = Limit()
     app.state.sarvam = None
     yield
@@ -170,23 +170,31 @@ async def answer(body: Replies, request: Request) -> dict:
     if not state.limit.allows(_visitor(request)):
         raise HTTPException(429, BUSY)
     said = Directions.from_dict(body.steps.model_dump())
-    replies = tuple(Reply(Landmark(r.kind), r.yes) for r in body.replies)
+    replies = tuple(Reply(_ours(state, r), r.yes) for r in body.replies)
     return await asyncio.to_thread(_next_answer, state, said, replies)
 
 
-@app.get("/api/say")
-async def say(kind: Literal[tuple(SPOKEN)], request: Request) -> Response:
-    """Speaks one of our own questions. It takes a kind, not a sentence, so nobody can make it say other things."""
+@app.post("/api/say")
+async def say(mark: Mark, request: Request) -> Response:
+    """Speaks one of our own questions. It takes a landmark, not a sentence, so nobody can make it say other things.
+
+    A POST, because addresses end up in server logs, and a shop or street could show where someone lives.
+    """
     state = request.app.state
-    if kind not in state.voice:
+    about = _ours(state, mark)
+    audio = state.voice.get(about)
+    if not audio:
         if not state.limit.allows(_visitor(request)):
             raise HTTPException(429, BUSY)
         try:
-            state.voice[kind] = await _sarvam(state).speak(wording(kind), "hi-IN")
+            audio = await _sarvam(state).speak(wording(about), "hi-IN")
         except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
             print(f"say failed: {type(error).__name__}")
             raise HTTPException(502, "Could not reach the language service.") from None
-    return Response(state.voice[kind], media_type="audio/wav", headers={"Cache-Control": "max-age=86400"})
+        if len(state.voice) >= VOICES_KEPT:
+            state.voice.pop(next(iter(state.voice)), None)      # the oldest
+        state.voice[about] = audio
+    return Response(audio, media_type="audio/wav")
 
 
 @app.websocket("/api/listen")
@@ -243,6 +251,14 @@ def _sarvam(state) -> Sarvam:
     return state.sarvam
 
 
+def _ours(state, mark: Mark) -> Landmark:
+    """The landmark, if it is one that we ask about."""
+    about = Landmark(mark.kind, mark.name)
+    if about not in state.questions.ours:
+        raise HTTPException(422, "That is not one of our questions.")
+    return about
+
+
 def _visitor(connection: Request | WebSocket) -> str:
     return connection.client.host if connection.client else ""
 
@@ -280,13 +296,15 @@ def _first_answer(state, said: Directions) -> tuple[list[dict], dict | None]:
 
 def _next_answer(state, said: Directions, replies: tuple[Reply, ...]) -> dict:
     now = state.questions.narrow(state.engine.locate(sharpen(state.engine.map, said)), replies)
-    phrase = f"{'Near' if replies[-1].yes else 'Not near'} {describe(replies[-1].about)}"
+    about = replies[-1].about
+    where = "near" if about.kind else "on"
+    phrase = f"{where.capitalize() if replies[-1].yes else f'Not {where}'} {describe(about)}"
     return {"stage": _stage(state.engine.map, phrase, True, now),
             "question": _question(state.questions.next(now, said, replies))}
 
 
 def _question(about: Landmark | None) -> dict | None:
-    return about and {"kind": about.kind, "hindi": wording(about.kind), "english": in_english(about.kind)}
+    return about and {**asdict(about), "hindi": wording(about), "english": in_english(about)}
 
 
 def _stages(engine: MapEngine, said: Directions) -> list[dict]:
