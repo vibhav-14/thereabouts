@@ -15,14 +15,18 @@ export interface Stage {
   radius: number
 }
 
-export interface Question {
-  kind: string
+// A kind alone is any temple, with a name it is that temple, and a name alone is a street.
+interface Landmark {
+  kind: string | null
+  name: string | null
+}
+
+export interface Question extends Landmark {
   hindi: string
   english: string
 }
 
-export interface Reply {
-  kind: string
+export interface Reply extends Landmark {
   yes: boolean | null
 }
 
@@ -45,14 +49,21 @@ export const locate = (text: string) => post<Found>('/api/locate', { text })
 export const answer = (steps: unknown, replies: Reply[]) =>
   post<{ stage: Stage; question: Question | null }>('/api/answer', { steps, replies })
 
-export const spoken = (question: Question) => `/api/say?kind=${question.kind}`
+/** The question read aloud, or null if it cannot be. The text and buttons still work without it. */
+export async function spoken({ kind, name }: Question): Promise<Blob | null> {
+  const response = await send('/api/say', { kind, name })
+  return response?.ok ? response.blob().catch(() => null) : null
+}
 
-async function post<T>(url: string, data: unknown): Promise<T> {
-  const response = await fetch(url, {
+const send = (url: string, data: unknown) =>
+  fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }).catch(() => null)
+
+async function post<T>(url: string, data: unknown): Promise<T> {
+  const response = await send(url, data)
   if (!response) throw new Error(OFFLINE)
   const body = await response.json().catch(() => null)
   if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : OFFLINE)

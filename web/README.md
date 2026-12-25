@@ -12,6 +12,7 @@ address it prints. It sends `/api` requests to the server on port 8000.
 
 - `src/thereabouts/server.py`: the server. `GET /api/start` gives the first dots and the examples.
   `POST /api/locate` gives the dots, pin and circle after each phrase.
+  `POST /api/answer` takes a yes, no or not sure and moves the pin. `POST /api/say` speaks our question.
   `/api/listen` takes live sound from the microphone and sends back the words.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone

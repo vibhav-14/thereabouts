@@ -14,21 +14,30 @@ from concurrent.futures import ProcessPoolExecutor
 from statistics import median
 
 from .bench import RouteMaker
-from .engine import MapEngine
+from .engine import MapEngine, Spot
 from .questions import MOST_QUESTIONS, Questions, Reply
+from .steps import Landmark
 from .streets import StreetMap
 
-NOT_SURE = 0.12
+NOT_SURE = 0.12             # about a kind of place
+NOT_SURE_OF_NAME = 0.30     # fewer people know what a place is called
+NOT_SURE_OF_STREET = 0.20
 UNNOTICED = 0.12            # it is there, but they say no
 NOT_ON_MAP = 0.10           # they know of one that the map does not have
 CLOSE = (40, 110)           # how far "near" reaches, in metres, differs from person to person
 
 
-def answer_for(streets: StreetMap, end: int, kind: str, near: float, chance: random.Random) -> bool | None:
-    if chance.random() < NOT_SURE:
+def answer_for(questions: Questions, end: int, about: Landmark, near: float, chance: random.Random) -> bool | None:
+    not_sure = NOT_SURE if not about.name else NOT_SURE_OF_NAME if about.kind else NOT_SURE_OF_STREET
+    if chance.random() < not_sure:
         return None
+    streets = questions.map
     here = streets.points[end]
-    there = any(kind in p.kinds and math.dist(here, (p.x, p.y)) <= near for p in streets.places)
+    if about.name and not about.kind:
+        there = questions.is_on(Spot(*streets.to_lat_lon(*here), 1), about)
+    else:
+        there = any(math.dist(here, (p.x, p.y)) <= near for p in streets.places
+                    if (p.name == about.name if about.name else about.kind in p.kinds))
     return chance.random() >= UNNOTICED if there else chance.random() < NOT_ON_MAP
 
 
@@ -48,7 +57,7 @@ def run(seed: int, routes: int, missing: float) -> list[tuple[list[float], int]]
             off.append(math.dist(streets.to_metres(answer.best.lat, answer.best.lon), streets.points[route.end]))
             about = questions.next(answer, route.directions, replies)
             if about:
-                replies += (Reply(about, answer_for(streets, route.end, about.kind, near, chance)),)
+                replies += (Reply(about, answer_for(questions, route.end, about, near, chance)),)
                 answer = questions.narrow(first, replies)
         found.append((off, len(replies)))
     return found

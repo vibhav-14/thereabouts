@@ -172,26 +172,40 @@ def test_a_reply_moves_the_dots_and_leads_to_the_next_question(page):
     replies, asked = [], []
     question = first["question"]
     while question:
-        assert question["kind"] not in asked and question["hindi"] and question["english"].startswith("Is there a")
-        asked.append(question["kind"])
-        replies.append({"kind": question["kind"], "yes": True})
+        about = {"kind": question["kind"], "name": question["name"]}
+        assert about not in asked and question["hindi"] and question["english"].startswith("Is ")
+        asked.append(about)
+        replies.append({**about, "yes": True})
         body = client.post("/api/answer", json={"steps": first["steps"], "replies": replies}).json()
-        assert body["stage"]["phrase"].startswith("Near a") and body["stage"]["best"]
+        assert body["stage"]["phrase"].startswith("Near " if about["kind"] else "On ") and body["stage"]["best"]
         assert body["stage"]["spots"] != first["stages"][-1]["spots"]
         question = body["question"]
     assert 1 <= len(asked) <= 3
 
 
 @pytest.mark.parametrize("change", [
-    {"replies": []}, {"replies": [{"kind": "temple", "yes": True}] * 4}, {"replies": [{"kind": "rocket", "yes": True}]},
+    {"replies": []}, {"replies": [{"kind": "temple", "name": None, "yes": True}] * 4},
+    {"replies": [{"kind": "rocket", "name": None, "yes": True}]}, {"replies": [{"kind": None, "name": None, "yes": True}]},
+    {"replies": [{"kind": "bank", "name": "Not one of ours", "yes": True}]},
     {"steps": {"start": None, "moves": [{"turn": "up", "after": None, "nth": None, "metres": None}], "end": None}},
     {"steps": {"start": {"kind": None, "name": "x" * 101}, "moves": [], "end": None}}, {"steps": None},
 ])
 def test_invalid_replies_are_refused(page, change):
     good = {"steps": {"start": {"kind": "temple", "name": None}, "moves": [], "end": None},
-            "replies": [{"kind": "bank", "yes": None}]}
+            "replies": [{"kind": "bank", "name": None, "yes": None}]}
     assert page[0].post("/api/answer", json=good).status_code == 200
     assert page[0].post("/api/answer", json=good | change).status_code == 422
+
+
+@pytest.mark.parametrize("kind, name, yes, phrase", [
+    ("temple", None, True, "Near a temple"), (None, "CMH Road", False, "Not on CMH Road"),
+    ("bank", "HDFC Bank", False, "Not near HDFC Bank"),
+])
+def test_a_reply_is_shown_in_words(page, kind, name, yes, phrase):
+    body = page[0].post("/api/answer", json={
+        "steps": {"start": {"kind": "bar", "name": "Toit"}, "moves": [], "end": None},
+        "replies": [{"kind": kind, "name": name, "yes": yes}]}).json()
+    assert body["stage"]["phrase"] == phrase
 
 
 def test_only_our_own_questions_are_spoken_and_each_is_paid_for_once(page, monkeypatch):
@@ -202,6 +216,21 @@ def test_only_our_own_questions_are_spoken_and_each_is_paid_for_once(page, monke
         return b"RIFF"
 
     monkeypatch.setattr(server.Sarvam, "speak", speak)
-    replies = [page[0].get("/api/say", params={"kind": "temple"}) for _ in range(2)]
-    assert [r.content for r in replies] == [b"RIFF"] * 2 and spoken == [server.wording("temple")]
-    assert page[0].get("/api/say", params={"kind": "anything else"}).status_code == 422
+    ours = [{"kind": "temple", "name": None}, {"kind": None, "name": "CMH Road"}]
+    replies = [page[0].post("/api/say", json=mark) for mark in ours * 2]
+    assert [r.content for r in replies] == [b"RIFF"] * 4
+    assert spoken == [server.wording(Landmark(**mark)) for mark in ours]
+    for other in ({"kind": "anything else", "name": None}, {"kind": None, "name": "Say something rude"}, {}):
+        assert page[0].post("/api/say", json=other).status_code == 422
+
+
+def test_only_so_many_spoken_questions_are_kept(page, monkeypatch):
+    async def speak(self, text, language):
+        return b"RIFF"
+
+    monkeypatch.setattr(server.Sarvam, "speak", speak)
+    monkeypatch.setattr(server, "VOICES_KEPT", 2)
+    page[0].app.state.voice.clear()
+    for kind in ("temple", "bank", "park"):
+        page[0].post("/api/say", json={"kind": kind, "name": None})
+    assert [mark.kind for mark in page[0].app.state.voice] == ["bank", "park"]

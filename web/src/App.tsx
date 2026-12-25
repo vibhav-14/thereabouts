@@ -53,10 +53,20 @@ export function App() {
   // Read the question aloud. If the browser blocks the sound, the text and buttons still work.
   useEffect(() => {
     if (!found || !question) return
-    const audio = new Audio(spoken(question))
-    voice.current = audio
-    audio.play().catch(() => {})
-    return () => audio.pause()
+    let url = ''
+    let gone = false
+    spoken(question).then((sound) => {
+      if (!sound || gone) return
+      url = URL.createObjectURL(sound)
+      voice.current = new Audio(url)
+      voice.current.play().catch(() => {})
+    })
+    return () => {
+      gone = true
+      voice.current?.pause()
+      voice.current = null
+      URL.revokeObjectURL(url)
+    }
   }, [found, question])
 
   // Someone who says "haan" should not also have to press Done.
@@ -81,7 +91,7 @@ export function App() {
     voice.current?.pause()
     setProblem('')
     setBusy(true)
-    const all = [...replies, { kind: question.kind, yes }]
+    const all = [...replies, { kind: question.kind, name: question.name, yes }]
     try {
       const next = await answer(steps, all)
       setReplies(all)
@@ -247,7 +257,7 @@ export function App() {
               ))}
             </ol>
             {found && question && (
-              <div className="arrive mt-4" key={question.kind}>
+              <div className="arrive mt-4" key={question.english}>
                 <p lang="hi" className="text-xl leading-tight font-bold">
                   {question.hindi}
                 </p>
