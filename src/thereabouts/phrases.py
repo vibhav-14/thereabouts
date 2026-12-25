@@ -1,6 +1,7 @@
-"""40 more spoken directions with their correct steps, for parse_check.py.
+"""More spoken directions with their correct steps, for parse_check.py: 40 of all kinds, then 24 with distances.
 
-Improve the instructions using PRACTICE only. FINAL is for checking the result, so do not tune on it.
+Improve the instructions using PRACTICE and DISTANCES only. FINAL and DISTANCES_FINAL are for checking the
+result, so do not tune on them.
 """
 
 from .steps import Directions, End, Landmark, Move
@@ -92,4 +93,58 @@ FINAL = [
      Directions(L(None, "Double Road"), (M("left", nth=2),), End(L("mobile_shop"), "beside"))),
     ("Main abhi ghar se nikal raha hoon, das minute mein aata hoon",
      Directions()),
+]
+
+DISTANCES = [
+    ("temple se left, phir 100 metre baad right",
+     Directions(L("temple"), (M("left"), M("right", metres=100)))),
+    ("bank se right lo, 150 metre aage jaake left, school ke saamne",
+     Directions(L("bank"), (M("right"), M("left", metres=150)), End(L("school"), "opposite"))),
+    ("petrol pump se 200 metre seedha, phir right",
+     Directions(L("petrol_pump"), (M("right", metres=200),))),
+    ("go left from the park, after 80 metres turn right",
+     Directions(L("park"), (M("left"), M("right", metres=80)))),
+    ("hospital se left, phir 300 metre seedha jaake right, bakery ke paas",
+     Directions(L("hospital"), (M("left"), M("right", metres=300)), End(L("bakery"), "beside"))),
+    ("मंदिर से दाएं, फिर 50 मीटर बाद बाएं, बैंक के सामने",
+     Directions(L("temple"), (M("right"), M("left", metres=50)), End(L("bank"), "opposite"))),
+    ("church se left, phir 100 metre aage gym hai",
+     Directions(L("church"), (M("left"),), End(L("gym"), None, 100))),
+    ("bus stop se right, phir 250 metre seedha",
+     Directions(L("bus_stop"), (M("right"),), End(None, None, 250))),
+    ("metro se 500 metre chalo, signal se left, 100 metre baad cafe",
+     Directions(L("metro_station"), (M("left", L("traffic_signal"), metres=500),), End(L("cafe"), None, 100))),
+    ("school se pehla right, uske baad 60 metre pe left, mosque ke peeche",
+     Directions(L("school"), (M("right", nth=1), M("left", metres=60)), End(L("mosque"), "behind"))),
+    ("signal ke baad left, 40 metre pe pharmacy",
+     Directions(L("traffic_signal"), (M("left"),), End(L("pharmacy"), None, 40))),
+    ("walk 300 metres from the library and turn left, opposite the bank",
+     Directions(L("library"), (M("left", metres=300),), End(L("bank"), "opposite"))),
+]
+
+DISTANCES_FINAL = [
+    ("cafe se right, uske baad 70 metre pe left, mandir ke bagal mein",
+     Directions(L("cafe"), (M("right"), M("left", metres=70)), End(L("temple"), "beside"))),
+    ("police station se left lo, 120 metre chalke right, salon ke saamne",
+     Directions(L("police_station"), (M("left"), M("right", metres=120)), End(L("salon"), "opposite"))),
+    ("mosque se 350 metre seedha jao, phir left, pharmacy ke paas",
+     Directions(L("mosque"), (M("left", metres=350),), End(L("pharmacy"), "beside"))),
+    ("from the gym turn right, go 90 metres and turn left, behind the church",
+     Directions(L("gym"), (M("right"), M("left", metres=90)), End(L("church"), "behind"))),
+    ("स्कूल से बाएं, फिर 200 मीटर बाद दाएं, अस्पताल के सामने",
+     Directions(L("school"), (M("left"), M("right", metres=200)), End(L("hospital"), "opposite"))),
+    ("library se doosra left, phir 150 metre aage right",
+     Directions(L("library"), (M("left", nth=2), M("right", metres=150)))),
+    ("supermarket se left, phir 80 metre aage ATM hai",
+     Directions(L("supermarket"), (M("left"),), End(L("atm"), None, 80))),
+    ("पार्क से दाएं मुड़ो, 60 मीटर पर बेकरी है",
+     Directions(L("park"), (M("right"),), End(L("bakery"), None, 60))),
+    ("bakery se right, phir 400 metre seedha",
+     Directions(L("bakery"), (M("right"),), End(None, None, 400))),
+    ("hospital se 100 metre aage left, phir 50 metre pe right, bank ke saamne",
+     Directions(L("hospital"), (M("left", metres=100), M("right", metres=50)), End(L("bank"), "opposite"))),
+    ("start at the temple, go 250 metres, take a left, then it's 30 metres ahead",
+     Directions(L("temple"), (M("left", metres=250),), End(None, None, 30))),
+    ("post office se left, phir signal ke baad right, 75 metre pe school",
+     Directions(L("post_office"), (M("left"), M("right", L("traffic_signal"))), End(L("school"), None, 75))),
 ]

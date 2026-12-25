@@ -6,7 +6,7 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 
 - Step 1 (repository and environment) is done. Sarvam 105B and Bulbul have been called with a real key.
   Saaras has only been tested against a fake server.
-- Steps 2 and 3 (map data and map engine) are built on the `map-engine` branch.
+- Steps 2 and 3 (map data and map engine) are done.
 - Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
   combined. See below for how reliable it is.
 - Next: step 4 (live map page), then voice input.
@@ -51,30 +51,37 @@ Measured on the real service, 25 December, on 22 sentences that neither version 
   the test sent requests too fast and hit Sarvam's rate limit.
 - The same sentence can get different answers, even at temperature 0 (4 of the 22 sentences).
 - What helped: more examples, light thinking, and letting 105B name a landmark that is not in `KINDS`.
-- Known mistakes: "ATM ke peeche" on its own is read as the start, and a turn is sometimes lost.
 - Asking three times and taking the majority is not worth it. On `sentences.py` it gave 19.3 of 20 instead
   of 19.0, for three times the requests. It has not been tried on `parse.py`.
 
-The 40 phrases from the build plan are in `phrases.py`. `parse.py` was never tuned on them, apart from one
-that is also in `CASES`:
+**Distances.** 105B often gave a distance said before a turn to the end of the route ("50 metre pe left"),
+and "go straight" was kept apart from the turn it leads to, so the engine lost the distance. The instructions
+now cover this, and `tidy` joins the two. Old and new version, run at the same time:
 
-| | Every step right, 3 runs | Pin within 50 m, 2 runs |
+| Sets kept only for checking | Every step right | Pin within 50 m |
 |---|---|---|
-| `PRACTICE` (20) | 43 of 60 | 38 of 40 |
-| `FINAL` (20) | 51 of 60 | 37 of 40 |
+| `DISTANCES_FINAL` (12), 3 runs, before | 30 of 36 | 32 of 36 |
+| `DISTANCES_FINAL` (12), 3 runs, now | 36 of 36 | 36 of 36 |
+| `UNSEEN` and `FINAL` (42), 1 run, before | 34 of 42 | 35 of 42 |
+| `UNSEEN` and `FINAL` (42), 1 run, now | 39 of 42 | 39 of 42 |
 
-- In a single run, 32 of the 40 were completely right. The build plan asks for 36, so step 5 is not finished.
-- Many of the mistakes barely move the pin, such as naming the metro station "exit".
-- The most useful thing to fix is a distance said before a turn. "50 metre pe right" gives the 50 metres to
-  the end (pin 1,334 m away), and "300 metre seedha, phir left" becomes two moves (pin 200 m away).
-- Improve the instructions using `CASES`, `MORE` and `PRACTICE`. Leave `UNSEEN` and `FINAL` for checking.
+Of the 40 phrases from the build plan (`PRACTICE` and `FINAL` in `phrases.py`), 37 were completely right in
+one run, against 32 before. The plan asks for 36. This is one run, and `PRACTICE` was used for improving. Two
+distance mistakes in `UNSEEN` and `FINAL` are how we found the problem, so those sets are no longer quite
+blind for distances. `DISTANCES_FINAL` is.
 
-To measure again: `uv run python -m thereabouts.parse_check` (83 small requests, about a minute and a half),
-or name the sets to run, such as `parse_check practice`. It sends one request a second to stay under the limit.
+Still wrong: "ulte haath, phir seedhe haath" loses the second turn, "ATM ke peeche" on its own is read as the
+start, and 105B sometimes guesses a kind for a proper name ("Corner House" as a cafe).
+
+Improve the instructions using `CASES`, `MORE`, `PRACTICE` and `DISTANCES`. Leave the others for checking.
+To measure again: `uv run python -m thereabouts.parse_check` (107 small requests, about two minutes), or name
+the sets to run, such as `parse_check practice`. It sends one request a second to stay under the limit.
 
 ## Known gaps
 
 - "Opposite", "beside" and "behind" all count as "near".
+- "Left after the post office" and "start at the post office, then left" can give pins far apart when there
+  are several post offices.
 - Routes ignore one-way streets.
 - The accuracy test has no speech mistakes in it. Step 8 is the honest test.
 

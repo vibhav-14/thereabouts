@@ -4,11 +4,12 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from thereabouts.landmarks import known_kind
 from thereabouts.parse import EXAMPLES, tidy, to_steps
 from thereabouts.parse_check import CASES, MORE, SETS, differences
-from thereabouts.phrases import FINAL, PRACTICE
+from thereabouts.phrases import DISTANCES, DISTANCES_FINAL, FINAL, PRACTICE
 from thereabouts.sarvam import Sarvam
 from thereabouts.steps import Directions, End, Landmark, Move
 
@@ -41,9 +42,46 @@ def test_proper_name_given_as_a_kind_becomes_a_name():
         moves=(Move("left", after=Landmark(name="Toit")),), end=End(Landmark("pharmacy")))
 
 
+BANK, SIGNAL = Landmark("bank"), Landmark("traffic_signal")
+
+
 def test_only_bare_go_straight_is_dropped():
-    moves = (Move("straight"), Move("straight", metres=200), Move("straight", Landmark("bank")), Move("left"))
-    assert tidy(Directions(moves=moves)).moves == moves[1:]
+    assert tidy(Directions(moves=(Move("straight"), Move("left")))).moves == (Move("left"),)
+
+
+@pytest.mark.parametrize("ahead, turn, joined", [
+    # "300 metre seedha, phir left", "bank tak seedha, phir left", "300 metre seedha, bank se left"
+    (Move("straight", metres=300), Move("left"), Move("left", metres=300)),
+    (Move("straight", BANK), Move("left", nth=2), Move("left", BANK, nth=2)),
+    (Move("straight", metres=300), Move("left", BANK), Move("left", BANK, metres=300)),
+    (Move("straight", BANK, metres=300), Move("left"), Move("left", BANK, metres=300)),
+    # The same distance or landmark given twice
+    (Move("straight", metres=300), Move("left", metres=300), Move("left", metres=300)),
+    (Move("straight", BANK), Move("left", BANK), Move("left", BANK)),
+])
+def test_go_straight_joins_the_turn_it_leads_to(ahead, turn, joined):
+    assert tidy(Directions(moves=(ahead, turn))).moves == (joined,)
+
+
+@pytest.mark.parametrize("ahead, turn", [
+    (Move("straight", SIGNAL), Move("left", BANK)),             # to the signal, then on to the bank
+    (Move("straight", SIGNAL), Move("left", metres=100)),       # the 100 metres start at the signal
+    (Move("straight", metres=300), Move("left", metres=100)),
+])
+def test_two_separate_stretches_stay_apart(ahead, turn):
+    assert tidy(Directions(moves=(ahead, turn))).moves == (ahead, turn)
+
+
+@pytest.mark.parametrize("ahead, end, moves, joined", [
+    # "left, phir 150 metre, bank ke saamne"
+    (Move("straight", metres=150), End(BANK, "opposite"), (), End(BANK, "opposite", 150)),
+    (Move("straight", BANK), End(BANK, "beside"), (), End(BANK, "beside")),
+    # "signal tak seedha, phir 50 metre" and "signal tak seedha, bank ke paas"
+    (Move("straight", SIGNAL), End(None, None, 50), (Move("straight", SIGNAL),), End(None, None, 50)),
+    (Move("straight", SIGNAL), End(BANK), (Move("straight", SIGNAL),), End(BANK)),
+])
+def test_a_last_go_straight_joins_the_end_only_if_it_leads_there(ahead, end, moves, joined):
+    assert tidy(Directions(None, (Move("left"), ahead), end)) == Directions(None, (Move("left"), *moves), joined)
 
 
 def test_a_last_straight_move_becomes_the_end():
@@ -65,8 +103,8 @@ def test_examples_are_valid_and_kept_apart_from_the_check():
 
 
 def test_phrases_kept_for_checking_are_not_used_for_improving():
-    improving = {said for said, _ in CASES + MORE + PRACTICE}
-    for name in ("unseen", "final"):
+    improving = {said for said, _ in CASES + MORE + PRACTICE + DISTANCES}
+    for name in ("unseen", "final", "distances_final"):
         assert not improving & {said for said, _ in SETS[name]}
 
 
@@ -77,7 +115,7 @@ def test_forty_phrases_each_match_only_their_own_answer():
     assert len(routes) == 38                    # each set has one with no directions in it
     for i, got in enumerate(routes):
         assert [j for j, want in enumerate(routes) if not differences(got, want)] == [i]
-    for want in routes:
+    for want in routes + [want for _, want in DISTANCES + DISTANCES_FINAL]:
         for mark in (want.start, *(m.after for m in want.moves), want.end and want.end.near):
             assert not mark or known_kind(mark.kind) == mark.kind
 

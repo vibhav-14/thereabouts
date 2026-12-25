@@ -19,8 +19,8 @@ Working now:
 - the format that the voice side and the map engine share (`src/thereabouts/steps.py`)
 
 Working, but still being improved: turning Hinglish, Hindi and English sentences into steps with
-Sarvam 105B. On 22 sentences it was not tuned on, run 3 times each, the pin landed within 50 m of where
-the correct steps lead in 54 of 66 runs. We wrote those sentences, so expect real people to be harder.
+Sarvam 105B. On 42 sentences we keep only for checking, the pin landed within 50 m of where the correct
+steps lead for 39 in one run. We wrote those sentences, so expect real people to be harder.
 
 Still to build: the live map page, voice input and the spoken questions.
 
@@ -66,7 +66,7 @@ uv run python -m thereabouts.check
 - `src/thereabouts/steps.py`: the shared format
 - `src/thereabouts/parse.py`: turns what someone said into steps
 - `src/thereabouts/parse_check.py`: measures how often those steps are right (uses credits)
-- `src/thereabouts/phrases.py`: 40 of the sentences it uses, with their correct steps
+- `src/thereabouts/phrases.py`: most of the sentences it uses, with their correct steps
 - `src/thereabouts/landmarks.py`: matches what people say to kinds and names of places
 - `src/thereabouts/streets.py`: the street network
 - `src/thereabouts/engine.py`: follows and scores the routes that fit
