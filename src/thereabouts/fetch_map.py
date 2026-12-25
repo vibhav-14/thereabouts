@@ -1,0 +1,88 @@
+"""Downloads the streets and named places around Indiranagar from OpenStreetMap.
+
+Run it only to refresh the copy in data/. The app and the tests read that copy.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import httpx
+
+CENTRE = (12.9784, 77.6408)
+RADIUS_M = 1500
+SERVERS = ("https://overpass-api.de/api/interpreter",
+           "https://overpass.kumi.systems/api/interpreter")
+MAP_FILE = Path(__file__).resolve().parents[2] / "data" / "indiranagar.json"
+
+ROADS = ("primary", "secondary", "tertiary", "residential", "unclassified", "living_street",
+         "service", "trunk")
+KINDS = ("amenity", "shop", "tourism", "leisure", "office", "healthcare", "building", "railway",
+         "historic")
+NAMES = ("name", "name:en", "name:hi", "name:kn", "alt_name")
+# Everything else is dropped, including the phone numbers and emails some places carry.
+KEEP = (*NAMES, *KINDS, "religion", "brand")
+
+_AREA = f"around:{RADIUS_M},{CENTRE[0]},{CENTRE[1]}"
+QUERY = f"""[out:json][timeout:60];
+(way({_AREA})[highway~'^({"|".join(ROADS)})(_link)?$'];
+ nwr({_AREA})[name][~'^({"|".join(KINDS)})$'~'.'];);
+out body center;>;out skel qt;"""
+
+
+def trim(raw: dict) -> dict:
+    points = {e["id"]: [e["lat"], e["lon"]] for e in raw["elements"] if e["type"] == "node"}
+    roads, places = [], []
+    for element in raw["elements"]:
+        tags = element.get("tags", {})
+        if element["type"] == "way" and "highway" in tags:
+            roads.append({"id": element["id"], "kind": tags["highway"], "name": tags.get("name"),
+                          "oneway": tags.get("oneway"), "nodes": element["nodes"]})
+        elif "name" in tags and any(k in tags for k in KINDS):
+            at = element.get("center", element)
+            if "lat" in at:
+                places.append({"id": f"{element['type']}/{element['id']}",
+                               "lat": at["lat"], "lon": at["lon"],
+                               "tags": {k: tags[k] for k in KEEP if k in tags}})
+    used = {n for road in roads for n in road["nodes"]}
+    return {
+        "source": "OpenStreetMap contributors, https://www.openstreetmap.org/copyright",
+        "licence": "Open Database License (ODbL) 1.0",
+        "downloaded": raw["osm3s"]["timestamp_osm_base"],
+        "centre": CENTRE,
+        "radius_m": RADIUS_M,
+        "nodes": {str(n): points[n] for n in sorted(used)},
+        "roads": sorted(roads, key=lambda r: r["id"]),
+        "places": sorted(places, key=lambda p: p["id"]),
+    }
+
+
+def download() -> dict:
+    problem = ""
+    for server in SERVERS:
+        try:
+            response = httpx.post(server, data={"data": QUERY}, timeout=80,
+                                  headers={"User-Agent": "osm-map-download/0.1"})
+            response.raise_for_status()
+            raw = response.json()
+            if raw.get("elements") and "remark" not in raw:     # a remark means it was cut short
+                return raw
+            problem = raw.get("remark", "empty reply")
+        except (httpx.HTTPError, ValueError) as error:
+            problem = f"{type(error).__name__}: {error}"
+        print(f"{server} failed ({problem})", file=sys.stderr)
+    raise SystemExit("No map server answered. Try again in a few minutes.")
+
+
+def main() -> None:
+    data = trim(download())
+    MAP_FILE.parent.mkdir(exist_ok=True)
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    # One record per line keeps later changes readable in Git.
+    MAP_FILE.write_text(text.replace("},{", "},\n{") + "\n", encoding="utf-8", newline="\n")
+    print(f"Saved {len(data['roads'])} street sections and {len(data['places'])} places "
+          f"to {MAP_FILE}")
+
+
+if __name__ == "__main__":
+    main()
