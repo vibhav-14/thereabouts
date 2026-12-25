@@ -7,7 +7,8 @@ import httpx
 
 from thereabouts.landmarks import known_kind
 from thereabouts.parse import EXAMPLES, tidy, to_steps
-from thereabouts.parse_check import CASES, MORE, UNSEEN, differences
+from thereabouts.parse_check import CASES, MORE, SETS, differences
+from thereabouts.phrases import FINAL, PRACTICE
 from thereabouts.sarvam import Sarvam
 from thereabouts.steps import Directions, End, Landmark, Move
 
@@ -60,10 +61,35 @@ def test_examples_are_valid_and_kept_apart_from_the_check():
         steps = Directions.from_dict(json.loads(reply))
         marks = [steps.start, *(m.after for m in steps.moves), steps.end and steps.end.near]
         assert all(known_kind(m.kind) == m.kind for m in marks if m and m.kind)
-    assert not {said for said, _ in EXAMPLES} & {said for said, _ in CASES + MORE + UNSEEN}
+    assert not {said for said, _ in EXAMPLES} & {said for part in SETS.values() for said, _ in part}
+
+
+def test_phrases_kept_for_checking_are_not_used_for_improving():
+    improving = {said for said, _ in CASES + MORE + PRACTICE}
+    for name in ("unseen", "final"):
+        assert not improving & {said for said, _ in SETS[name]}
+
+
+def test_forty_phrases_each_match_only_their_own_answer():
+    phrases = PRACTICE + FINAL
+    assert len(PRACTICE) == len(FINAL) == 20 and len({said for said, _ in phrases}) == 40
+    routes = [want for _, want in phrases if want != Directions()]
+    assert len(routes) == 38                    # each set has one with no directions in it
+    for i, got in enumerate(routes):
+        assert [j for j, want in enumerate(routes) if not differences(got, want)] == [i]
+    for want in routes:
+        for mark in (want.start, *(m.after for m in want.moves), want.end and want.end.near):
+            assert not mark or known_kind(mark.kind) == mark.kind
 
 
 def test_differences_ignore_spelling_but_not_turns():
     want = Directions(Landmark("park", "Shree Park"), (Move("left"),))
     assert differences(Directions(Landmark("park", "Sri Park"), (Move("left"),)), want) == []
     assert differences(Directions(Landmark("park", "Shree Park"), (Move("right"),)), want)
+
+
+def test_differences_ignore_the_two_things_that_never_move_the_pin():
+    want = Directions(None, (Move("left"),), End(Landmark("temple", "Ganesh"), "beside"))
+    assert differences(Directions(None, (Move("left"),), End(Landmark("temple", "Ganesh temple"))), want) == []
+    assert differences(Directions(None, (Move("left"),), End(Landmark("temple", "Krishna temple"))), want)
+    assert differences(Directions(None, (Move("left"),), End(Landmark("temple", "Ganesh"), "behind")), want)

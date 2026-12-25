@@ -52,9 +52,25 @@ Measured on the real service, 25 December, on 22 sentences that neither version 
 - The same sentence can get different answers, even at temperature 0 (4 of the 22 sentences).
 - What helped: more examples, light thinking, and letting 105B name a landmark that is not in `KINDS`.
 - Known mistakes: "ATM ke peeche" on its own is read as the start, and a turn is sometimes lost.
-- Not tried yet: asking two or three times and taking the majority. It costs more and may hit the limit.
+- Asking three times and taking the majority is not worth it. On `sentences.py` it gave 19.3 of 20 instead
+  of 19.0, for three times the requests. It has not been tried on `parse.py`.
 
-To measure again: `uv run python -m thereabouts.parse_check` (43 small requests).
+The 40 phrases from the build plan are in `phrases.py`. `parse.py` was never tuned on them, apart from one
+that is also in `CASES`:
+
+| | Every step right, 3 runs | Pin within 50 m, 2 runs |
+|---|---|---|
+| `PRACTICE` (20) | 43 of 60 | 38 of 40 |
+| `FINAL` (20) | 51 of 60 | 37 of 40 |
+
+- In a single run, 32 of the 40 were completely right. The build plan asks for 36, so step 5 is not finished.
+- Many of the mistakes barely move the pin, such as naming the metro station "exit".
+- The most useful thing to fix is a distance said before a turn. "50 metre pe right" gives the 50 metres to
+  the end (pin 1,334 m away), and "300 metre seedha, phir left" becomes two moves (pin 200 m away).
+- Improve the instructions using `CASES`, `MORE` and `PRACTICE`. Leave `UNSEEN` and `FINAL` for checking.
+
+To measure again: `uv run python -m thereabouts.parse_check` (83 small requests, about a minute and a half),
+or name the sets to run, such as `parse_check practice`. It sends one request a second to stay under the limit.
 
 ## Known gaps
 

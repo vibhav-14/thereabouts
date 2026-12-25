@@ -1,6 +1,8 @@
 """Measures how often sentences become the right steps. Uses credits: one 105B request per sentence.
 
-    uv run python -m thereabouts.parse_check
+    uv run python -m thereabouts.parse_check                    all of them, about a minute and a half
+    uv run python -m thereabouts.parse_check practice final     only the sets named: tuned, unseen,
+                                                                practice, final
 """
 
 import asyncio
@@ -11,6 +13,7 @@ import httpx
 
 from .landmarks import sound_words
 from .parse import to_steps
+from .phrases import FINAL, PRACTICE
 from .sarvam import Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 
@@ -111,11 +114,15 @@ UNSEEN = [
      Directions(None, (M("left", L("post_office")),), End(L("bank"), "opposite", 50))),
 ]
 
+SETS = {"tuned": CASES + MORE, "unseen": UNSEEN, "practice": PRACTICE, "final": FINAL}
+GAP = 1.05          # seconds between requests. Sarvam allows 60 a minute
+
 
 def _plain(landmark: Landmark | None):
     if landmark is None:
         return None
-    generic = {"station", "metro"} if landmark.kind == "metro_station" else set()
+    # "Ganesh" and "Ganesh temple" are the same name for a temple.
+    generic = set(sound_words((landmark.kind or "").replace("_", " ")))
     return landmark.kind, tuple(w for w in sound_words(landmark.name or "") if w not in generic)
 
 
@@ -127,33 +134,38 @@ def differences(got: Directions, want: Directions) -> list[str]:
         for i, m in enumerate(d.moves, 1):
             parts |= {f"turn {i} after": _plain(m.after), f"turn {i} nth": m.nth, f"turn {i} metres": m.metres}
         end = d.end or End()
-        return parts | {"end near": _plain(end.near), "end side": end.side, "end metres": end.metres}
+        side = end.side or ("beside" if end.near else None)     # no side said means near it
+        return parts | {"end near": _plain(end.near), "end side": side, "end metres": end.metres}
 
     a, b = flat(got), flat(want)
     return [f"{k}: got {a.get(k)}, wanted {b.get(k)}" for k in {**b, **a} if a.get(k) != b.get(k)]
 
 
-async def main() -> int:
-    limit = asyncio.Semaphore(2)     # more at once hits Sarvam's rate limit
+async def main(names: list[str]) -> int:
+    if unknown := set(names) - set(SETS):
+        print(f"No set called {', '.join(sorted(unknown))}. Choose from {', '.join(SETS)}.", file=sys.stderr)
+        return 1
+    chosen = {name: SETS[name] for name in names or SETS}
+    cases = [case for part in chosen.values() for case in part]
 
-    async def one(sarvam: Sarvam, said: str, want: Directions) -> list[str]:
-        async with limit:
-            try:
-                return differences(await to_steps(sarvam, said), want)
-            except (SarvamError, ValueError, httpx.HTTPError) as error:
-                return [f"failed: {error or type(error).__name__}"]
+    async def one(sarvam: Sarvam, turn: int, said: str, want: Directions) -> list[str]:
+        await asyncio.sleep(turn * GAP)
+        try:
+            return differences(await to_steps(sarvam, said), want)
+        except (SarvamError, ValueError, httpx.HTTPError) as error:
+            return [f"failed: {error or type(error).__name__}"]
 
     async with Sarvam.from_env() as sarvam:
-        results = await asyncio.gather(*(one(sarvam, *case) for case in CASES + MORE + UNSEEN))
-    for (said, _), wrong in zip(CASES + MORE + UNSEEN, results):
+        results = await asyncio.gather(*(one(sarvam, i, *case) for i, case in enumerate(cases)))
+    for (said, _), wrong in zip(cases, results):
         print("ok   " if not wrong else "WRONG", said)
         for line in wrong:
             print("       ", line)
-    tuned = len(CASES + MORE)
-    for name, part in (("tuned on", results[:tuned]), ("unseen", results[tuned:])):
-        print(f"{name}: {sum(not w for w in part)} of {len(part)} completely right")
+    for name, part in chosen.items():
+        done, results = results[:len(part)], results[len(part):]
+        print(f"{name}: {sum(not w for w in done)} of {len(part)} completely right")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    sys.exit(asyncio.run(main(sys.argv[1:])))
