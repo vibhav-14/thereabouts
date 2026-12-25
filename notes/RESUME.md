@@ -4,11 +4,12 @@ Updated 25 December 2026, night.
 
 Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice and web page.
 
-- Step 1 (repository and environment) is done, except that nobody has run
-  `uv run python -m thereabouts.check` with a real key yet. The Sarvam code has only been tested
-  against fake servers.
+- Step 1 (repository and environment) is done. Sarvam 105B and Bulbul have been called with a real key.
+  Saaras has only been tested against a fake server.
 - Steps 2 and 3 (map data and map engine) are built on the `map-engine` branch.
-- Next: step 4 (live map page) and step 5 (sentences to steps).
+- Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
+  combined. See below for how reliable it is.
+- Next: step 4 (live map page), then voice input.
 
 ## Using the engine from the web page
 
@@ -34,6 +35,26 @@ made the prototype's way, the engine scored 47 m and the prototype 32 m. The pro
 kinds letter for letter, exactly as its routes write them. With that matching the engine scored 35 m.
 We keep the forgiving matching, because speech will not be spelled the way the map is. Compare again
 on real recordings before tuning any further.
+
+## How well 105B reads directions
+
+Use `await to_steps(sarvam, said)` from `parse.py`, with everything said so far.
+
+Measured on the real service, 25 December, on 22 sentences that neither version was tuned on, 3 runs each:
+
+| | Pin within 50 m of the correct steps' pin | Every step right |
+|---|---|---|
+| `parse.py` (kept) | 54 of 66 | 55 of 66 |
+| `sentences.py` (replaced) | 45 of 66 | 34 of 66 |
+
+- We wrote the sentences ourselves, so expect real people to be harder. A few runs of each failed because
+  the test sent requests too fast and hit Sarvam's rate limit.
+- The same sentence can get different answers, even at temperature 0 (4 of the 22 sentences).
+- What helped: more examples, light thinking, and letting 105B name a landmark that is not in `KINDS`.
+- Known mistakes: "ATM ke peeche" on its own is read as the start, and a turn is sometimes lost.
+- Not tried yet: asking two or three times and taking the majority. It costs more and may hit the limit.
+
+To measure again: `uv run python -m thereabouts.parse_check` (43 small requests).
 
 ## Known gaps
 
