@@ -1,9 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { getStart, locate, type Stage, type Start } from './api'
+import { answer, getStart, locate, type Question, type Reply, spoken, type Stage, type Start } from './api'
 import { LiveMap } from './LiveMap'
+import { understand } from './reply'
 import { useMic } from './useMic'
 
 const STEP_MS = 1100
+const PAUSE_MS = 700 // "nahi" may still become "nahi pata"
 
 export function App() {
   const [start, setStart] = useState<Start | null>(null)
@@ -12,12 +14,18 @@ export function App() {
   const [shown, setShown] = useState(0)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
+  const [steps, setSteps] = useState<unknown>(null)
+  const [question, setQuestion] = useState<Question | null>(null)
+  const [replies, setReplies] = useState<Reply[]>([])
+  const [heard, setHeard] = useState('')
+  const voice = useRef<HTMLAudioElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const speak = useRef<HTMLButtonElement>(null)
 
   const mic = useMic({
-    onText: setText,
+    onText: question ? setHeard : setText,
     onDone: (said) => {
+      if (question) return replyAloud(said)
       if (said.length >= 3) find(said)
       else setProblem('Nothing heard. Try again a little closer to the microphone.')
     },
@@ -42,9 +50,58 @@ export function App() {
   const found = stages.length > 0 && shown === stages.length
   const stage = stages[shown - 1] ?? null
 
+  // Read the question aloud. If the browser blocks the sound, the text and buttons still work.
+  useEffect(() => {
+    if (!found || !question) return
+    const audio = new Audio(spoken(question))
+    voice.current = audio
+    audio.play().catch(() => {})
+    return () => audio.pause()
+  }, [found, question])
+
+  // Someone who says "haan" should not also have to press Done.
+  useEffect(() => {
+    const meant = understand(heard)
+    if (!question || mic.state !== 'listening' || meant === undefined) return
+    const timer = setTimeout(() => {
+      mic.cancel()
+      reply(meant)
+    }, PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [heard])
+
+  function replyAloud(said: string) {
+    const meant = understand(said)
+    if (meant === undefined) setProblem('Did not catch that. Tap an answer instead.')
+    else reply(meant)
+  }
+
+  async function reply(yes: boolean | null) {
+    if (!question || busy) return
+    voice.current?.pause()
+    setProblem('')
+    setBusy(true)
+    const all = [...replies, { kind: question.kind, yes }]
+    try {
+      const next = await answer(steps, all)
+      setReplies(all)
+      if (yes !== null) {
+        setStages([...stages, next.stage])
+        setShown(stages.length + 1)
+      }
+      setQuestion(next.question)
+    } catch (error) {
+      setProblem((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function talk() {
     if (mic.state === 'listening') return mic.stop()
-    setText('')
+    voice.current?.pause()
+    if (question) setHeard('')
+    else setText('')
     setProblem('')
     mic.start()
   }
@@ -56,7 +113,10 @@ export function App() {
     setBusy(true)
     try {
       const result = await locate(said)
-      setStages(result)
+      setStages(result.stages)
+      setSteps(result.steps)
+      setQuestion(result.question)
+      setReplies([])
       setShown(1)
     } catch (error) {
       setProblem((error as Error).message)
@@ -73,10 +133,32 @@ export function App() {
   }
 
   function again() {
+    mic.cancel()
+    setQuestion(null)
+    setProblem('')
     setStages([])
     setShown(0)
     requestAnimationFrame(() => box.current?.focus())
   }
+
+  const micButton = (
+    <button
+      ref={speak}
+      type="button"
+      onClick={talk}
+      disabled={busy || !start || mic.state === 'starting' || mic.state === 'finishing'}
+      className={`flex h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft ${mic.state === 'listening' ? 'speaking bg-ink text-paper' : 'bg-signal hover:bg-signal-deep'}`}
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        {mic.state === 'listening' ? (
+          <rect x="4" y="4" width="12" height="12" rx="1.5" />
+        ) : (
+          <path d="M10 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3M4 9v1a6 6 0 0 0 5 5.900V19h2v-3.100A6 6 0 0 0 16 10V9h-2v1a4 4 0 0 1-8 0V9z" />
+        )}
+      </svg>
+      {{ off: question ? 'Say it' : 'Speak', starting: 'Starting…', listening: 'Done', finishing: 'Finishing…' }[mic.state]}
+    </button>
+  )
 
   return (
     <main className="relative h-dvh overflow-clip font-sans">
@@ -112,22 +194,7 @@ export function App() {
               className="mt-2 block w-full resize-none rounded-md border-2 border-line bg-field px-3 py-2 text-base placeholder:text-soft focus:border-ink focus:outline-none"
             />
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <button
-                ref={speak}
-                type="button"
-                onClick={talk}
-                disabled={busy || !start || mic.state === 'starting' || mic.state === 'finishing'}
-                className={`flex h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft ${mic.state === 'listening' ? 'speaking bg-ink text-paper' : 'bg-signal hover:bg-signal-deep'}`}
-              >
-                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                  {mic.state === 'listening' ? (
-                    <rect x="4" y="4" width="12" height="12" rx="1.5" />
-                  ) : (
-                    <path d="M10 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3M4 9v1a6 6 0 0 0 5 5.900V19h2v-3.100A6 6 0 0 0 16 10V9h-2v1a4 4 0 0 1-8 0V9z" />
-                  )}
-                </svg>
-                {{ off: 'Speak', starting: 'Starting…', listening: 'Done', finishing: 'Finishing…' }[mic.state]}
-              </button>
+              {micButton}
               <button
                 disabled={busy || !start || talking}
                 className="h-14 cursor-pointer rounded-md border-2 border-ink bg-paper text-lg font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft"
@@ -179,22 +246,60 @@ export function App() {
                 </li>
               ))}
             </ol>
+            {found && question && (
+              <div className="arrive mt-4" key={question.kind}>
+                <p lang="hi" className="text-xl leading-tight font-bold">
+                  {question.hindi}
+                </p>
+                <p className="mt-1 leading-snug text-soft">
+                  {question.english}{' '}
+                  <button
+                    type="button"
+                    onClick={() => voice.current?.play().catch(() => {})}
+                    disabled={talking}
+                    className="cursor-pointer py-1 font-medium whitespace-nowrap text-ink underline underline-offset-4 disabled:text-soft"
+                  >
+                    Hear it
+                  </button>
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {([['Yes', true], ['No', false], ['Not sure', null]] as const).map(([label, yes]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={busy || talking}
+                      onClick={() => reply(yes)}
+                      className="h-12 cursor-pointer rounded-md border-2 border-ink bg-paper font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:text-soft"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 grid">{micButton}</div>
+                {talking && <p className="mt-1 leading-snug text-soft">{heard || 'Say haan, nahi or pata nahi'}</p>}
+              </div>
+            )}
+            {problem && (
+              <p role="alert" className="mt-2 font-medium text-stop">
+                {problem}
+              </p>
+            )}
             <div aria-live="polite" className="mt-4">
               {found && stage?.best && (
                 <div className="arrive">
-                  <p className="text-2xl leading-tight font-bold">
+                  <p className={`${question ? 'text-lg' : 'text-2xl'} leading-tight font-bold`}>
                     {stage.radius <= 150 ? 'It should be here' : 'Somewhere around here'}
                   </p>
                   <p className="mt-1 leading-snug text-soft">
                     {stage.radius <= 150
                       ? `Most likely within ${stage.radius} m of the pin.`
-                      : `Still unsure: most likely within ${stage.radius} m of the pin. Add another landmark or turn to narrow it down.`}
+                      : `Still unsure: most likely within ${stage.radius} m of the pin. ${question ? 'Your answer can help.' : 'Add another landmark or turn to narrow it down.'}`}
                   </p>
                   <a
                     href={`https://www.google.com/maps/search/?api=1&query=${stage.best[0]},${stage.best[1]}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-3 flex h-12 items-center justify-center rounded-md border-2 border-ink bg-signal text-lg font-bold whitespace-nowrap hover:bg-signal-deep active:translate-y-px"
+                    className={`mt-3 flex h-12 items-center justify-center rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px ${question ? 'bg-paper hover:bg-field' : 'bg-signal hover:bg-signal-deep'}`}
                   >
                     Open in Google Maps
                   </a>

@@ -11,17 +11,19 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .engine import Answer, MapEngine
 from .parse import to_steps
+from .questions import MOST_QUESTIONS, SPOKEN, Questions, Reply, a_kind, in_english, wording
 from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
 from .streets import StreetMap
@@ -62,6 +64,45 @@ class Said(BaseModel):
     text: str = Field(min_length=3, max_length=400)
 
 
+# The steps we understood go to the page and come back with each reply, so that nothing is kept here.
+Words = Annotated[str, Field(max_length=100)]
+Metres = Annotated[float, Field(ge=0, le=100_000)]
+
+
+class Mark(BaseModel):
+    kind: Words | None
+    name: Words | None
+
+
+class Turn(BaseModel):
+    turn: Literal["left", "right", "straight"]
+    after: Mark | None
+    nth: Annotated[int, Field(ge=0, le=100)] | None
+    metres: Metres | None
+
+
+class Last(BaseModel):
+    near: Mark | None
+    side: Literal["opposite", "beside", "behind"] | None
+    metres: Metres | None
+
+
+class Steps(BaseModel):
+    start: Mark | None
+    moves: list[Turn] = Field(max_length=20)
+    end: Last | None
+
+
+class OneReply(BaseModel):
+    kind: Literal[tuple(SPOKEN)]
+    yes: bool | None
+
+
+class Replies(BaseModel):
+    steps: Steps
+    replies: list[OneReply] = Field(min_length=1, max_length=MOST_QUESTIONS)
+
+
 class Limit:
     """Counts requests in memory. Enough for one small server."""
 
@@ -82,6 +123,8 @@ class Limit:
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     app.state.engine = MapEngine(StreetMap.load())
+    app.state.questions = Questions(app.state.engine.map)
+    app.state.voice = {}            # kind -> the question spoken, so that each is paid for once
     app.state.limit = Limit()
     app.state.sarvam = None
     yield
@@ -114,10 +157,36 @@ async def locate(said: Said, request: Request) -> dict:
     except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
         print(f"locate failed: {type(error).__name__}")      # never the directions themselves
         raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
-    stages = await asyncio.to_thread(_stages, state.engine, directions)
+    stages, question = await asyncio.to_thread(_first_answer, state, directions)
     if not stages:
         raise HTTPException(422, "No landmark or turn found in that. Start from a place you know, then add the turns.")
-    return {"stages": stages}
+    return {"stages": stages, "steps": asdict(directions), "question": question}
+
+
+@app.post("/api/answer")
+async def answer(body: Replies, request: Request) -> dict:
+    """The new dots and pin after a reply, and the next question if one would still help."""
+    state = request.app.state
+    if not state.limit.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
+    said = Directions.from_dict(body.steps.model_dump())
+    replies = tuple(Reply(Landmark(r.kind), r.yes) for r in body.replies)
+    return await asyncio.to_thread(_next_answer, state, said, replies)
+
+
+@app.get("/api/say")
+async def say(kind: Literal[tuple(SPOKEN)], request: Request) -> Response:
+    """Speaks one of our own questions. It takes a kind, not a sentence, so nobody can make it say other things."""
+    state = request.app.state
+    if kind not in state.voice:
+        if not state.limit.allows(_visitor(request)):
+            raise HTTPException(429, BUSY)
+        try:
+            state.voice[kind] = await _sarvam(state).speak(wording(kind), "hi-IN")
+        except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
+            print(f"say failed: {type(error).__name__}")
+            raise HTTPException(502, "Could not reach the language service.") from None
+    return Response(state.voice[kind], media_type="audio/wav", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.websocket("/api/listen")
@@ -203,6 +272,23 @@ def sharpen(streets: StreetMap, said: Directions) -> Directions:
         end=said.end and replace(said.end, near=by_name(said.end.near)))
 
 
+def _first_answer(state, said: Directions) -> tuple[list[dict], dict | None]:
+    stages = _stages(state.engine, said)
+    find = sharpen(state.engine.map, said)
+    return stages, _question(state.questions.next(state.engine.locate(find), said)) if stages else None
+
+
+def _next_answer(state, said: Directions, replies: tuple[Reply, ...]) -> dict:
+    now = state.questions.narrow(state.engine.locate(sharpen(state.engine.map, said)), replies)
+    phrase = f"{'Near' if replies[-1].yes else 'Not near'} {describe(replies[-1].about)}"
+    return {"stage": _stage(state.engine.map, phrase, True, now),
+            "question": _question(state.questions.next(now, said, replies))}
+
+
+def _question(about: Landmark | None) -> dict | None:
+    return about and {"kind": about.kind, "hindi": wording(about.kind), "english": in_english(about.kind)}
+
+
 def _stages(engine: MapEngine, said: Directions) -> list[dict]:
     """The answer after each phrase, so the page can show the doubt shrinking."""
     find = sharpen(engine.map, said)
@@ -214,13 +300,17 @@ def _stages(engine: MapEngine, said: Directions) -> list[dict]:
     if said.end and (said.end.near or said.end.metres):
         parts.append((describe_end(said.end), find))
     streets = engine.map
-    return [{
+    return [_stage(streets, phrase, _known(streets, so_far), engine.locate(so_far)) for phrase, so_far in parts]
+
+
+def _stage(streets: StreetMap, phrase: str, known: bool, answer: Answer) -> dict:
+    return {
         "phrase": phrase,
-        "known": _known(streets, so_far),
+        "known": known,
         "spots": [[*_rounded(s.lat, s.lon), round(s.share, 5)] for s in answer.spots],
         "best": answer.best and _rounded(answer.best.lat, answer.best.lon),
         "radius": circle(streets, answer),
-    } for phrase, so_far in parts for answer in (engine.locate(so_far),)]
+    }
 
 
 def _known(streets: StreetMap, so_far: Directions) -> bool:
@@ -247,7 +337,7 @@ def circle(streets: StreetMap, answer: Answer) -> int:
 
 
 def describe(landmark: Landmark) -> str:
-    return landmark.name or f"a {landmark.kind.replace('_', ' ')}"
+    return landmark.name or a_kind(landmark.kind)
 
 
 def describe_move(move: Move) -> str:
