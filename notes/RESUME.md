@@ -10,7 +10,7 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 - Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
   combined. See below for how reliable it is.
 - The live map page, voice input and spoken questions are built. See `web/README.md`.
-- Next: the accuracy test on real people's directions.
+- Next: collect directions from real people. The accuracy test is ready for them, see below.
 
 ## Using the engine from the web page
 
@@ -144,6 +144,27 @@ The circle on the page aims to hold the place 80% of the time (`LIKELY` in `serv
 
 `questions_check` prints the first of these. The page no longer gets dots with under 2% of the best dot's score
 (`FAINTEST`), because they were too faint to see but made the map look dusty.
+
+## The accuracy test on real people
+
+`accuracy.py` reads directions and their real spots from text files, and prints a table for the README. `--chart`
+draws the chart. No real directions have been tested yet.
+
+1. Copy `directions/example.txt` to `directions/first.txt` and put the first 10 directions in it. Run it with
+   `--show`, which lists each one, what was understood, and a map link from the real spot to the pin. Use these to
+   fix problems.
+2. Put the rest in `directions/rest.txt`. Do not look at them one by one or tune on them. Near the end, run it
+   once on that file alone, without `--show`. That is the figure to publish.
+
+To combine both people's files, name them all in one command. Git ignores everything in `directions/` except the
+example, so send files to each other some other way.
+
+- Replies from 105B are kept in `out/replies.json`, so only new sentences cost anything. Changing the instructions
+  in `parse.py` asks again for all of them. Delete the file after the hackathon, along with the directions.
+- It compares us with searching for the starting landmark and with searching for the last one. The last one is a
+  fair rival: when someone ends with "Toit ke paas", searching for Toit is hard to beat.
+- The row "after its questions" uses the same pretend person as `questions_check`, five times per direction.
+- It starts from typed text, so mistakes in hearing speech are not measured.
 
 ## Known gaps
 
