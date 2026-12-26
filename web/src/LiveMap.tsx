@@ -58,6 +58,8 @@ export function LiveMap({ dots, stage, last, found }: Props) {
       container: box.current!,
       style: STYLE,
       transformRequest: keepPieces,
+      center: around(dots).getCenter(), // for when the panel leaves no room to fit the dots
+      zoom: 14,
       bounds: around(dots), // straight away, so that no other view is downloaded first
       fitBoundsOptions: { padding: padding() },
       minZoom: 11,
