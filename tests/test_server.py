@@ -66,7 +66,9 @@ def test_each_phrase_gets_its_own_answer(page):
     client, answers = page
     answers(Directions(Landmark("bar", "Toit"), (Move("left", Landmark("pharmacy"), 2),),
                        End(Landmark("temple"), "opposite")))
-    stages = client.post("/api/locate", json={"text": "Toit se..."}).json()["stages"]
+    found = client.post("/api/locate", json={"text": "Toit se..."}).json()
+    stages = found["stages"]
+    assert found["way"]["landmarks"][0]["name"] == "Toit"
     assert [s["phrase"] for s in stages] == ["From Toit", "Second left after a pharmacy", "Opposite a temple"]
     assert all(s["known"] and s["best"] and s["radius"] >= server.SMALLEST_CIRCLE for s in stages)
 
@@ -150,6 +152,8 @@ def test_speech_is_written_down_as_it_is_heard(page, monkeypatch, link, names):
         socket.send_text("stop")
         replies = [socket.receive_json() for _ in range(4)]
     assert [r["text"] for r in replies] == ["Toit", "Toit se left"] + ["Toit se left phir right"] * 2
+    if not link:
+        assert [[m["name"] for m in r["heard"]] for r in replies[:3]] == [[], ["Toit"], []]
     assert replies[-1]["done"] and got[1:] == [b"\1\2" * 100]
     assert got[0] == list(names)
 

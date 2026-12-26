@@ -28,13 +28,16 @@ from .engine import Answer, MapEngine
 from .parse import to_steps
 from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, wording
 from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
+from .spotting import Spotter
 from .steps import Directions, End, Landmark, Move
 from .streets import HALF_RIGHT, StreetMap
+from .way import way
 
 PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 LIKELY = 0.8            # the circle holds this much of the score
 FAINTEST = 0.02         # leave out dots with less than this much of the best dot's score: nobody can see them
 SMALLEST_CIRCLE = 40    # metres. The engine treats places closer than this as one
+SURE_CIRCLE = 150       # metres. A larger circle is too unsure to draw the way to the pin
 LONGEST = 45            # seconds of speech
 QUIET = 10              # seconds without any audio before we stop waiting
 PER_VISITOR = 20        # requests a minute. Speaking once takes two
@@ -168,10 +171,10 @@ async def locate(said: Said, request: Request) -> dict:
     except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
         print(f"locate failed: {type(error).__name__}")      # never the directions themselves
         raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
-    stages, question = await asyncio.to_thread(_first_answer, guide(said.area), directions)
-    if not stages:
+    found = await asyncio.to_thread(_first_answer, guide(said.area), directions)
+    if not found["stages"]:
         raise HTTPException(422, "No landmark or turn found in that. Start from a place you know, then add the turns.")
-    return {"stages": stages, "steps": asdict(directions), "question": question}
+    return {**found, "steps": asdict(directions)}
 
 
 @app.post("/api/answer")
@@ -211,13 +214,18 @@ async def say(mark: Aloud, request: Request) -> Response:
 
 @app.websocket("/api/listen")
 async def listen(socket: WebSocket) -> None:
-    """Takes 16 kHz mono 16-bit audio, then the text "stop". Sends back the words as they are heard."""
+    """Takes 16 kHz mono 16-bit audio, then the text "stop". Sends back the words as they are heard.
+
+    "heard" holds the landmarks that are new in them, from our own map, for the page to light up.
+    """
     if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
         await socket.close(1008)                                # another website is using our server
         return
     await socket.accept()
     state = socket.app.state
-    names = AREAS[_area(socket.query_params.get("area"))].listen_for
+    area = _area(socket.query_params.get("area"))
+    names = AREAS[area].listen_for
+    spotter = Spotter(guide(area).engine.map)
     heard: dict[int, str] = {}
     if not state.limit.allows(_visitor(socket)):
         await socket.send_json({"problem": BUSY})
@@ -227,7 +235,8 @@ async def listen(socket: WebSocket) -> None:
         async with asyncio.timeout(LONGEST + 15):
             async for event in _sarvam(state).transcribe_live(_microphone(socket), keyterms=names):
                 heard[event.get("utterance_idx", 0)] = event.get("text", "")
-                await socket.send_json({"text": _joined(heard)})
+                text = _joined(heard)
+                await socket.send_json({"text": text, "heard": await asyncio.to_thread(spotter.new, text)})
         await socket.send_json({"text": _joined(heard), "done": True})
     except WebSocketDisconnect:
         return
@@ -281,9 +290,18 @@ def _visitor(connection: Request | WebSocket) -> str:
     return connection.client.host if connection.client else ""
 
 
-def _first_answer(here: Guide, said: Directions) -> tuple[list[dict], dict | None]:
+def _first_answer(here: Guide, said: Directions) -> dict:
     stages = _stages(here.engine, said)
-    return stages, _question(here.questions.next(here.engine.locate(said), said)) if stages else None
+    if not stages:
+        return {"stages": []}
+    now = here.engine.locate(said)
+    return {"stages": stages, "way": _way(here.engine, said, now), "question": _question(here.questions.next(now, said))}
+
+
+def _way(engine: MapEngine, said: Directions, now: Answer) -> dict:
+    if not now.best:
+        return {"line": [], "landmarks": []}
+    return way(engine, said, now.best, circle(engine.map, now) <= SURE_CIRCLE)
 
 
 def _next_answer(here: Guide, said: Directions, replies: tuple[Reply, ...]) -> dict:
@@ -292,6 +310,7 @@ def _next_answer(here: Guide, said: Directions, replies: tuple[Reply, ...]) -> d
     where = "near" if about.kind else "on"
     phrase = f"{where.capitalize() if replies[-1].yes else f'Not {where}'} {describe(about)}"
     return {"stage": _stage(here.engine.map, phrase, True, now),
+            "way": _way(here.engine, said, now),
             "question": _question(here.questions.next(now, said, replies))}
 
 

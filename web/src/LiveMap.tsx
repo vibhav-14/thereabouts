@@ -1,12 +1,14 @@
 import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { useEffect, useRef } from 'react'
-import type { Point, Stage } from './api'
+import type { Heard, Point, Stage, Way } from './api'
 import { addLiveMap, prepare, savedMap } from './tiles'
 
 setWorkerUrl(workerUrl)
 
 const FADE_MS = 550
+const WALK_MS = 1000 // for the line to reach the pin. The same as .at-end in index.css
+const BESIDE = 90 // metres. Lights this close to a landmark someone names light up with it
 const MILESTONE = `<svg width="38" height="48" viewBox="0 0 38 48" aria-hidden="true">
   <path d="M4 46V19a15 15 0 0 1 30 0v27z" fill="#fff" stroke="#151c24" stroke-width="3"/>
   <path d="M5.5 21v-2a13.500 13.500 0 0 1 27 0v2z" fill="#f7c600"/>
@@ -27,6 +29,9 @@ interface Props {
   stage: Stage | null
   last: Stage | null // where the view will end up once every phrase has been played
   found: boolean
+  way: Way | null
+  shown: number
+  noticed: Heard[] // while someone is still speaking
   onLiveMap: () => void
 }
 
@@ -47,11 +52,24 @@ function around(dots: Point[]) {
   return area
 }
 
-export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
+/** Metres, which is near enough at the size of a neighbourhood. */
+function apart([a, b]: Point, [c, d]: Point) {
+  return Math.hypot((a - c) * 110540, (b - d) * 111320 * Math.cos((a * Math.PI) / 180))
+}
+
+interface Label {
+  name: string | null
+  at: Point
+}
+
+export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, onLiveMap }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibre>(null)
   const all = useRef(new Map<string, Dot>())
   const circle = useRef<{ at: Point; radius: number } | null>(null)
+  const line = useRef<{ points: Point[]; began: number }>({ points: [], began: 0 })
+  const labels = useRef<Label[]>([])
+  const whole = useRef<Point[]>(null) // the dots the view already fits, if it does
   const change = useRef<() => void>(() => {})
 
   useEffect(() => {
@@ -81,7 +99,8 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
     view.getCanvasContainer().append(canvas)
     const pen = canvas.getContext('2d')!
     const colour = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`)
-    const [lamp, bright, signal] = [colour('lamp'), colour('lamp-bright'), colour('signal')]
+    const [lamp, bright, signal, night, moon] = ['lamp', 'lamp-bright', 'signal', 'night', 'moon'].map(colour)
+    const font = `600 14px ${getComputedStyle(document.documentElement).getPropertyValue('--font-sans')}`
     let began = 0
     let frame = 0
 
@@ -98,8 +117,10 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
       pen.setTransform(scale, 0, 0, scale, 0, 0)
       pen.clearRect(0, 0, w, h)
 
-      lit.hidden = !circle.current
-      if (circle.current) {
+      const { points, began: left } = line.current
+      const walked = reduced() || points.length < 2 ? 1 : Math.min(1, (performance.now() - left) / WALK_MS)
+      lit.hidden = !circle.current || walked < 1
+      if (circle.current && walked === 1) {
         const { at, radius } = circle.current
         const middle = view.project([at[1], at[0]])
         const edge = view.project([at[1], at[0] + radius / 110540])
@@ -131,7 +152,79 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
         pen.fill()
       }
       pen.globalAlpha = 1
-      if (t < 1) ask()
+      if (points.length > 1) drawWay(points.map(([lat, lon]) => view.project([lon, lat])), 1 - (1 - walked) ** 2)
+      drawLabels(w, h)
+      if (t < 1 || walked < 1) ask()
+    }
+
+    function drawWay(at: { x: number; y: number }[], share: number) {
+      const lengths = at.slice(1).map((p, i) => Math.hypot(p.x - at[i].x, p.y - at[i].y))
+      let left = share * lengths.reduce((a, b) => a + b, 0)
+      pen.beginPath()
+      pen.moveTo(at[0].x, at[0].y)
+      for (let i = 0; i < lengths.length && left > 0; i++) {
+        const part = Math.min(1, left / (lengths[i] || 1))
+        pen.lineTo(at[i].x + (at[i + 1].x - at[i].x) * part, at[i].y + (at[i + 1].y - at[i].y) * part)
+        left -= lengths[i]
+      }
+      pen.lineJoin = pen.lineCap = 'round'
+      for (const [width, colour] of [[9, night], [5, signal]] as const) {
+        pen.lineWidth = width
+        pen.strokeStyle = colour
+        pen.stroke()
+      }
+      pen.beginPath()
+      pen.arc(at[0].x, at[0].y, 6, 0, Math.PI * 2)
+      pen.fillStyle = night
+      pen.fill()
+      pen.lineWidth = 4
+      pen.stroke()
+    }
+
+    /** Names beside their landmarks. One that would cover the pin or another name is left out, but keeps its dot. */
+    function drawLabels(w: number, h: number) {
+      const edge = padding()
+      const taken: number[][] = []
+      if (circle.current) {
+        const pin = view.project([circle.current.at[1], circle.current.at[0]])
+        taken.push([pin.x - 19, pin.y - 48, pin.x + 19, pin.y])
+      }
+      const spots = labels.current.map(({ name, at }) => ({ name, ...view.project([at[1], at[0]]) }))
+      for (const { x, y } of spots) {
+        pen.beginPath()
+        pen.arc(x, y, 5, 0, Math.PI * 2)
+        pen.fillStyle = moon
+        pen.fill()
+        pen.lineWidth = 2
+        pen.strokeStyle = night
+        pen.stroke()
+      }
+      const corners = line.current.points.map(([lat, lon]) => view.project([lon, lat]))
+      const walk = corners.flatMap((p, i) => {
+        const next = corners[i + 1] ?? p
+        return [0, 0.25, 0.5, 0.75].map((t) => ({ x: p.x + (next.x - p.x) * t, y: p.y + (next.y - p.y) * t }))
+      })
+      pen.font = font
+      pen.textBaseline = 'middle'
+      for (const { name, x, y } of spots) {
+        if (!name) continue
+        const wide = pen.measureText(name).width + 16
+        const free = [[x + 10, y - 13], [x - 10 - wide, y - 13], [x - wide / 2, y + 10], [x - wide / 2, y - 36]].filter(
+          ([left, top]) =>
+            left > 4 && top > 52 && left + wide < w - 4 && top + 26 < h - (innerWidth < 768 ? edge.bottom - 28 : 4) &&
+            !(innerWidth >= 768 && left < edge.left - 48 && top + 26 > (document.getElementById('panel')?.offsetTop ?? h)) &&
+            taken.every(([l, t, r, b]) => left > r || left + wide < l || top > b || top + 26 < t),
+        )
+        if (!free.length) continue
+        const [left, top] = free.find(([l, t]) => !walk.some((p) => p.x > l - 4 && p.x < l + wide + 4 && p.y > t - 4 && p.y < t + 30)) ?? free[0]
+        taken.push([left, top, left + wide, top + 26])
+        pen.beginPath()
+        pen.roundRect(left, top, wide, 26, 6)
+        pen.fillStyle = night
+        pen.fill()
+        pen.fillStyle = moon
+        pen.fillText(name, left + 8, top + 14)
+      }
     }
     function ask() {
       frame ||= requestAnimationFrame(draw)
@@ -150,8 +243,17 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
   }, [dots])
 
   useEffect(() => {
-    if (last?.best && last.radius <= 500) prepare(...last.best, 2 * Math.max(last.radius, 120))
-  }, [last])
+    if (!last?.best || last.radius > 500) return
+    const furthest = Math.max(0, ...(way?.line ?? []).map((at) => apart(at, last.best!)))
+    if (furthest < 700) prepare(...last.best, Math.max(2 * last.radius, 240, furthest))
+  }, [last, way])
+
+  useEffect(() => {
+    labels.current = stage
+      ? (way?.landmarks ?? []).filter(({ phrase }) => phrase < shown)
+      : noticed.flatMap(({ name, at }) => (name && at.length < 4 ? [{ name, at: at[0] }] : []))
+    change.current()
+  }, [stage, way, shown, noticed])
 
   useEffect(() => {
     // Fade by score instead of hiding, because a later phrase can bring a dot back.
@@ -160,7 +262,11 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
       const top = stage.spots[0]?.[2] || 1
       for (const [lat, lon, share] of stage.spots) wanted.set(`${lat},${lon}`, [lat, lon, Math.sqrt(share / top)])
     } else {
-      for (const [lat, lon] of dots) wanted.set(`${lat},${lon}`, [lat, lon, 0.3])
+      const heard = noticed.flatMap(({ name, at }) => at.map((place) => ({ place, light: name ? 1 : 0.62 })))
+      for (const [lat, lon] of dots) {
+        const near = heard.filter(({ place }) => apart(place, [lat, lon]) < BESIDE).map(({ light }) => light)
+        wanted.set(`${lat},${lon}`, [lat, lon, heard.length ? Math.max(0.1, ...near) : 0.3])
+      }
     }
     for (const [key, dot] of all.current) {
       dot.from = dot.now
@@ -170,6 +276,8 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
       if (!all.current.has(key)) all.current.set(key, { lat, lon, from: 0, to, now: 0 })
     }
     circle.current = found && stage?.best ? { at: stage.best, radius: stage.radius } : null
+    const points = found ? (way?.line ?? []) : []
+    if (points !== line.current.points) line.current = { points, began: performance.now() }
     change.current()
 
     const view = map.current
@@ -177,27 +285,31 @@ export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
     const animate = !reduced()
     if (!stage) {
       // Not easeTo: it would keep the padding, and fitBounds below would then add it a second time.
-      view.fitBounds(around(dots), { padding: padding(), animate })
+      if (whole.current !== dots) view.fitBounds(around(dots), { padding: padding(), animate })
+      whole.current = dots
       return
     }
     if (!found || !stage.best) return
+    whole.current = null
     const [lat, lon] = stage.best
     const north = Math.max(stage.radius, 120) / 110540
     const east = north / Math.cos((lat * Math.PI) / 180)
-    view.fitBounds(new LngLatBounds([lon - east, lat - north], [lon + east, lat + north]), {
+    const seen = new LngLatBounds([lon - east, lat - north], [lon + east, lat + north])
+    for (const [lat, lon] of points) seen.extend([lon, lat])
+    view.fitBounds(seen, {
       padding: padding(),
       maxZoom: 17,
       duration: 900,
       animate,
     })
     const element = document.createElement('div')
-    element.className = 'milestone'
+    element.className = points.length > 1 ? 'milestone at-end' : 'milestone'
     element.innerHTML = MILESTONE
     const pin = new Marker({ element, anchor: 'bottom' }).setLngLat([lon, lat]).addTo(view)
     return () => {
       pin.remove()
     }
-  }, [stage, found, dots])
+  }, [stage, found, dots, way, noticed])
 
   return (
     <div className="absolute inset-0" role="img" aria-label={`Map of ${place}, with a dot on every place it could be`}>

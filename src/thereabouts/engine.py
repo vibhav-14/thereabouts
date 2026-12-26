@@ -76,17 +76,63 @@ class MapEngine:
         if move.turn == "straight" and beside is None and not move.metres:
             return routes       # "seedha jao" on its own rules nothing out
         found: Routes = defaultdict(float)
-        reach = _reach(STRETCH, move.metres)
-        for (u, v), score in routes.items():
-            walk = self.map.walk(u, v, reach)
-            if move.turn == "straight":
-                for came, here, metres in walk:
-                    fit = _distance_fit(move.metres, metres) * _landmark_fit(beside, here)
-                    found[came, here] += score * fit
-            else:
-                for came, here, fit in self._turn_fits(walk, move, beside):
-                    found[came, here] += score * fit
+        for route, score in routes.items():
+            for onward, fit in self._next(route, move, beside):
+                found[onward] += score * fit
         return found
+
+    def _next(self, route: tuple[int, int], move: Move, beside: dict[int, float] | None):
+        """Everywhere one route could be after a move, with how well each fits what was said."""
+        walk = self.map.walk(*route, _reach(STRETCH, move.metres))
+        if move.turn != "straight":
+            yield from self._turn_fits(walk, move, beside)
+            return
+        for came, here, metres in walk:
+            yield (came, here), _distance_fit(move.metres, metres) * _landmark_fit(beside, here)
+
+    def way(self, directions: Directions, to: int) -> list[list[int]]:
+        """The likeliest way to a point, as the points passed in each move and then at the end. Empty if none leads there."""
+        after = [self._begin(directions.start)]             # the routes after each move
+        for move in directions.moves:
+            after.append(_strongest(self._follow(after[-1], move), KEEP_ROUTES))
+        if directions.end:
+            beside = self.map.find(directions.end.near)
+            reach = _reach(LAST_STRETCH, directions.end.metres)
+            ends = {route: score * fit for route, score in after[-1].items()
+                    for _, here, metres in self.map.walk(*route, reach) if here == to
+                    for fit in [_landmark_fit(beside, here) * _distance_fit(directions.end.metres, metres)]}
+        else:
+            reach, ends = math.inf, {route: score for route, score in after[-1].items() if route[1] == to}
+        if not ends:
+            return []
+        at = max(ends, key=ends.get)
+        legs = [self._passed(at, to, reach)]
+        for move, before in zip(reversed(directions.moves), reversed(after[:-1])):      # back from the pin
+            beside = self.map.find(move.after)
+            if move.turn == "straight" and beside is None and not move.metres:
+                legs.append([at[0]])
+                continue
+            best, came = 0.0, None
+            for route, score in sorted(before.items(), key=lambda item: -item[1]):
+                if 1.02 * score <= best:    # no fit is higher, so no later route can do better
+                    break
+                for onward, fit in self._next(route, move, beside):
+                    if onward == at and score * fit > best:
+                        best, came = score * fit, route
+            if came is None:
+                return []
+            turned_at = at[1] if move.turn == "straight" else at[0]
+            at = came
+            legs.append(self._passed(at, turned_at, _reach(STRETCH, move.metres)))
+        return legs[::-1]
+
+    def _passed(self, route: tuple[int, int], to: int, reach: float) -> list[int]:
+        points = [route[0]]
+        for _, here, _ in self.map.walk(*route, min(reach, FURTHEST)):
+            points.append(here)
+            if here == to:
+                break
+        return points
 
     def _turn_fits(self, walk: tuple[Step, ...], move: Move, beside: dict[int, float] | None):
         """Every turn along one walk, with how well it fits what was said."""
@@ -112,7 +158,7 @@ class MapEngine:
                     for before, (match, at) in seen.items()])
             fit *= _distance_fit(move.metres, metres)
             for side, onto in turns:
-                yield here, onto, fit if side == move.turn else fit * WRONG_SIDE
+                yield (here, onto), fit if side == move.turn else fit * WRONG_SIDE
 
     def _finish(self, routes: Routes, end: End) -> dict[int, float]:
         """"Opposite", "beside" and "behind" are all treated as near the landmark for now."""
