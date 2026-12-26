@@ -17,7 +17,8 @@ address it prints. It sends `/api` requests to the server on port 8000.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle and pin
-- `src/tiles.ts`: downloads each piece of the street map once and keeps it
+- `src/tiles.ts`: the street map. Around Indiranagar it uses the copy in `public/map`, and further out it uses OpenFreeMap
+- `save-map.sh`: makes that copy again from [Protomaps](https://docs.protomaps.com). Only needed to refresh it
 - `src/App.tsx`: the panel
 
 Browsers only allow the microphone on `localhost` or an `https` address.

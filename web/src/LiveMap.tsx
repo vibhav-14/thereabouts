@@ -2,11 +2,10 @@ import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl } from 'maplibre-gl
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { useEffect, useRef } from 'react'
 import type { Point, Stage } from './api'
-import { keepPieces, prepare } from './tiles'
+import { addLiveMap, prepare, savedMap } from './tiles'
 
 setWorkerUrl(workerUrl)
 
-const STYLE = 'https://tiles.openfreemap.org/styles/positron'
 const FADE_MS = 550
 const MILESTONE = `<svg width="38" height="48" viewBox="0 0 38 48" aria-hidden="true">
   <path d="M4 46V19a15 15 0 0 1 30 0v27z" fill="#fff" stroke="#1d1a14" stroke-width="3"/>
@@ -56,8 +55,7 @@ export function LiveMap({ dots, stage, last, found }: Props) {
   useEffect(() => {
     const view = new MapLibre({
       container: box.current!,
-      style: STYLE,
-      transformRequest: keepPieces,
+      style: savedMap(),
       bounds: around(dots), // straight away, so that no other view is downloaded first
       fitBoundsOptions: { padding: padding() },
       minZoom: 11,
@@ -67,6 +65,7 @@ export function LiveMap({ dots, stage, last, found }: Props) {
     })
     view.touchZoomRotate.disableRotation()
     map.current = view
+    addLiveMap(view)
 
     // Inside the map's own layers, so that the pin is drawn on top of the dots.
     const canvas = document.createElement('canvas')

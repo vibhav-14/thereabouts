@@ -334,6 +334,10 @@ export function App() {
             OpenStreetMap contributors
           </a>
           ,{' '}
+          <a className="underline" href="https://protomaps.com" target="_blank" rel="noreferrer">
+            Protomaps
+          </a>
+          ,{' '}
           <a className="underline" href="https://openmaptiles.org" target="_blank" rel="noreferrer">
             OpenMapTiles
           </a>

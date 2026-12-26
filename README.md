@@ -110,3 +110,5 @@ directions are sent to Sarvam to be understood.
 
 The map in `data/` is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and is
 available under the Open Database License. Phone numbers, emails and other contact details are removed.
+The street picture in `web/public/map/` is a cutout of the [Protomaps](https://protomaps.com) map, made from the same
+data under the same license. Its Noto Sans fonts are under the SIL Open Font License, included there.
