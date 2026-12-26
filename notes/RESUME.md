@@ -116,6 +116,35 @@ After three questions, names and streets put 49 routes within 50 m that kinds al
 - Streets that people do not call by the map's name go in `CALLED`. So far that is only CMH Road.
 - `uv run python -m thereabouts.questions_check` measures again. It needs no key.
 
+## How much to trust each clue
+
+The settings at the top of `engine.py` say how much a mistake counts against a route. On 26 December we moved each
+one up and down on 300 made-up routes from careful, typical and careless people. Nothing clearly put more pins
+within 50 m, so they stayed as they were. Two of them might gain a little if lowered (`MISSED`, `FORGOTTEN`), but
+that would trust landmarks more, and we do not know how many of the shops people mention are missing from our map.
+Real directions should settle it. When to stop asking (`SURE`) and how far to believe a reply made no clear
+difference either.
+
+One setting is new. `ELSEWHERE`: when someone starts from "a bank", or from a bank whose name we do not have, there
+is a 10% chance that it is one our map lacks. Before, the engine was certain it was one of ours.
+
+| Start is not on our map | Before | Now | Routes |
+|---|---|---|---|
+| Within 50 m, no questions | 20% | 25% | 60 |
+| Within 50 m, after questions | 25% | 31% | 48 |
+
+These are few routes, so the gain is only roughly known. Starts that are on our map came out the same, give or take
+one route. A start with a name that we know is still trusted fully.
+
+The circle on the page aims to hold the place 80% of the time (`LIKELY` in `server.py`). After questions it held it on:
+
+- 91% of the 600 routes in the README.
+- 82% for typical people and 77% for careless ones on a harder set of 100 routes each, where people also miscount
+  turns and name shops that our map does not have. When the circle was 150 m or less, 91% and 78%.
+
+`questions_check` prints the first of these. The page no longer gets dots with under 2% of the best dot's score
+(`FAINTEST`), because they were too faint to see but made the map look dusty.
+
 ## Known gaps
 
 - "Opposite", "beside" and "behind" all count as "near".

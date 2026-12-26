@@ -30,10 +30,12 @@ sentences we wrote ourselves, so expect real people to be harder.
   (median) error is 37 m. Just searching for the starting landmark gives 243 m.
 - **Asking questions:** on 600 other made-up routes, the pin was within 50 m of the real place in 60% before
   any question and 71% after up to three. The answers came from a pretend person who is sometimes wrong.
+- **Knowing how sure it is:** the circle around the final pin held the real place on 91% of those 600 routes. When
+  the page said "It should be here", which was on 56% of them, the circle held the place 92% of the time.
 - **Understanding sentences:** on 42 sentences kept only for checking, the pin landed within 50 m of where the
   correct steps lead for 39, in one run.
 
-The first two need no key, so you can run them yourself:
+The first three need no key, so you can run them yourself:
 
 ```
 uv run python -m thereabouts.bench --routes 600 --seed 7

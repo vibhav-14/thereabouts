@@ -16,6 +16,7 @@ LAST_STRETCH = 280      # and after the last turn
 UNREMARKABLE = 400      # people tend to mention the distance when a stretch is longer than this
 FURTHEST = 3000         # when they name a distance, look up to twice as far, within this limit
 MISSED = 0.04           # the landmark is not where this route needs it
+ELSEWHERE = 0.1         # they start from "a bank", but from one that is not on our map
 WRONG_SIDE = 0.03       # they said left but meant right
 WRONG_COUNT = 0.08      # they said "second left" but it is the third
 LATER_TURN = 0.6        # each side street passed without mention makes a turn less likely
@@ -62,7 +63,12 @@ class MapEngine:
         """Someone leaving the landmark could set off either way along the street."""
         beside = self.map.find(start)
         if beside is None:      # no usable start, so begin at every junction
-            beside = {p: 1.0 for p, links in enumerate(self.map.links) if len(links) > 2}
+            beside = dict.fromkeys(self.map.junctions, 1.0)
+        elif not self.map.has_name(start):
+            # Shared out over the junctions, so that they cannot drown out the only metro station.
+            each = ELSEWHERE / (1 - ELSEWHERE) * sum(beside.values()) / len(self.map.junctions)
+            beside = {p: beside.get(p, 0.0) + (each if p in self.map.junctions else 0.0)
+                      for p in beside.keys() | self.map.junctions}
         return {(p, q): score for p, score in beside.items() for q in self.map.links[p]}
 
     def _follow(self, routes: Routes, move: Move) -> Routes:

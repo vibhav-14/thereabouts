@@ -79,6 +79,14 @@ def test_a_named_place_is_not_drowned_out_by_others_of_its_kind(engine):
     assert server.circle(engine.map, answer) < 150
 
 
+@pytest.mark.parametrize("start", [Landmark("metro_station"), Landmark("temple", "Shirdi Sai Baba Temple")])
+def test_dots_too_faint_to_see_are_not_sent(engine, start):
+    answer = engine.locate(Directions(start))
+    sent = [share for *_, share in server._stage(engine.map, "", True, answer)["spots"]]
+    assert 0 < len(sent) < len(answer.spots) / 2
+    assert min(sent) >= 0.99 * server.FAINTEST * max(sent)
+
+
 def test_too_many_requests_are_refused(page, monkeypatch):
     client, answers = page
     answers(Directions(Landmark("temple")))

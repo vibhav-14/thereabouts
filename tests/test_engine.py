@@ -97,6 +97,21 @@ def test_unknown_landmark_is_ignored():
     assert plain == with_unknown
 
 
+def test_a_bank_we_have_may_not_be_the_bank_they_mean():
+    """The only bank on the map is too far from the pharmacy for this route."""
+    bank = (-600, -610, {"name": "Canara Bank", "amenity": "bank"})
+    streets = town(bank, (300, 590, PHARMACY))
+
+    def near_the_pharmacy(start):
+        spots = MapEngine(streets).locate(Directions(start, (Move("left", Landmark("pharmacy")),))).spots
+        return sum(s.share for s in spots if math.dist(streets.to_metres(s.lat, s.lon), (300, 600)) < 350)
+
+    # Unlikely, but not ruled out. It is ruled out when they name the bank that we have.
+    assert near_the_pharmacy(Landmark("bank")) > 0.03
+    assert near_the_pharmacy(Landmark("bank", "Zyx Qwop")) > 0.03
+    assert near_the_pharmacy(Landmark("bank", "Canara")) == 0
+
+
 def test_a_shop_called_ganesh_is_not_the_ganesh_temple():
     streets = town((100, 10, {"name": "Ganesh Jewellers", "shop": "jewelry"}),
                    (-300, 10, {"name": "Sri Ganesha", "amenity": "place_of_worship",

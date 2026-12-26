@@ -30,6 +30,7 @@ from .streets import HALF_RIGHT, StreetMap
 
 PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 LIKELY = 0.8            # the circle holds this much of the score
+FAINTEST = 0.02         # leave out dots with less than this much of the best dot's score: nobody can see them
 SMALLEST_CIRCLE = 40    # metres. The engine treats places closer than this as one
 EXAMPLES = (                # real walks through the saved map
     "Shirdi Sai Baba Temple se teesra right, phir pharmacy ke baad left, mobile shop ke saamne",
@@ -295,10 +296,11 @@ def _stages(engine: MapEngine, said: Directions) -> list[dict]:
 
 
 def _stage(streets: StreetMap, phrase: str, known: bool, answer: Answer) -> dict:
+    enough = FAINTEST * max((s.share for s in answer.spots), default=0.0)
     return {
         "phrase": phrase,
         "known": known,
-        "spots": [[*_rounded(s.lat, s.lon), round(s.share, 5)] for s in answer.spots],
+        "spots": [[*_rounded(s.lat, s.lon), round(s.share, 5)] for s in answer.spots if s.share >= enough],
         "best": answer.best and _rounded(answer.best.lat, answer.best.lon),
         "radius": circle(streets, answer),
     }

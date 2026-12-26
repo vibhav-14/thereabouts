@@ -51,6 +51,7 @@ class StreetMap:
         self._place_names = NameIndex(names)
         self._street_list = sorted({s for here in self.streets for s in here})
         self._street_names = NameIndex([s, *_street_initials(s)] for s in self._street_list)
+        self.junctions = frozenset(p for p, links in enumerate(self.links) if len(links) > 2)
         self.find = lru_cache(maxsize=2000)(self._find)
         self.walk = lru_cache(maxsize=50000)(self._walk)
 
@@ -172,6 +173,15 @@ class StreetMap:
             for point, closeness in self.beside[place].items():
                 points[point] = max(points.get(point, 0.0), score * closeness)
         return points or None
+
+    def has_name(self, landmark: Landmark) -> bool:
+        """False for "a bank", and for a name that the map does not have."""
+        name = landmark.name
+        if not name or known_kind(name):
+            return False
+        first, ending = split_name(name)
+        return bool(self._place_names.find(name) or self._street_names.find(name) or ending and any(
+            ending in self.places[i].kinds for i in self._place_names.find(first)))
 
     def points_near(self, point: int, radius: float) -> dict[int, float]:
         """Points within a straight-line distance, with that distance."""
