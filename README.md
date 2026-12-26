@@ -8,7 +8,7 @@ Every place you could mean starts as a dot on the map. Each phrase fades the dot
 pin lands on the likeliest spot. If it is still unsure, it asks a short question aloud, such as "Is there a
 petrol pump near the place?"
 
-![The page after typing directions in Hinglish: a pin on the map with a circle around it](docs/page.png)
+![The page after typing directions in Hindi: a pin on the map with a circle around it](docs/page.png)
 
 We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 

@@ -51,9 +51,10 @@ def test_each_phrase_gets_its_own_answer(page):
 
 def test_a_landmark_missing_from_the_map_is_marked(page):
     client, answers = page
-    answers(Directions(Landmark("bar", "Toit"), (Move("left", Landmark(None, "Zyxgarh Qwop")),)))
+    unknown = [Landmark(None, "Zyxgarh Qwop"), Landmark("hotel", "Leela Palace")]
+    answers(Directions(Landmark("bar", "Toit"), tuple(Move("left", mark) for mark in unknown), End(Landmark("bank"))))
     stages = client.post("/api/locate", json={"text": "Toit se..."}).json()["stages"]
-    assert [s["known"] for s in stages] == [True, False]
+    assert [s["known"] for s in stages] == [True, False, False, True]
 
 
 @pytest.mark.parametrize("result, status", [(Directions(), 422), (SarvamError("test-key secret"), 502)])
