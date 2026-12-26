@@ -7,6 +7,13 @@ import { useMic } from './useMic'
 const STEP_MS = 1100
 const PAUSE_MS = 700 // "nahi" may still become "nahi pata"
 
+const CREDITS = [
+  ['OpenStreetMap', 'https://www.openstreetmap.org/copyright'],
+  ['Protomaps', 'https://protomaps.com'],
+  ['OpenMapTiles', 'https://openmaptiles.org'],
+  ['OpenFreeMap', 'https://openfreemap.org'],
+]
+
 const named = ({ area, areas }: Start) => areas.find(({ key }) => key === area)?.name ?? ''
 
 export function App() {
@@ -23,7 +30,9 @@ export function App() {
   const [heard, setHeard] = useState('')
   const voice = useRef<HTMLAudioElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
-  const speak = useRef<HTMLButtonElement>(null)
+  const level = useRef<HTMLDivElement>(null)
+  const [live, setLive] = useState(false)
+  const [answered, setAnswered] = useState(0) // stages that came from an answer, not from the directions
 
   const mic = useMic(area, {
     onText: question ? setHeard : setText,
@@ -33,7 +42,7 @@ export function App() {
       else setProblem('Nothing heard. Try again a little closer to the microphone.')
     },
     onProblem: setProblem,
-    onLevel: (level) => speak.current?.style.setProperty('--level', String(Math.min(1, level * 2))),
+    onLevel: (now) => level.current?.style.setProperty('--level', String(Math.min(1, now * 2))),
   })
   const talking = mic.state !== 'off'
   const ready = start !== null && start.area === area
@@ -120,6 +129,7 @@ export function App() {
       setReplies(all)
       if (yes !== null) {
         setStages([...stages, next.stage])
+        setAnswered(answered + 1)
         setShown(stages.length + 1)
       }
       setQuestion(next.question)
@@ -131,7 +141,6 @@ export function App() {
   }
 
   function talk() {
-    if (mic.state === 'listening') return mic.stop()
     voice.current?.pause()
     if (question) setHeard('')
     else setText('')
@@ -150,6 +159,7 @@ export function App() {
       setSteps(result.steps)
       setQuestion(result.question)
       setReplies([])
+      setAnswered(0)
       setShown(1)
     } catch (error) {
       setProblem((error as Error).message)
@@ -174,59 +184,203 @@ export function App() {
     requestAnimationFrame(() => box.current?.focus())
   }
 
-  const micButton = (
-    <button
-      ref={speak}
-      type="button"
-      onClick={talk}
-      disabled={busy || !ready || mic.state === 'starting' || mic.state === 'finishing'}
-      className={`flex h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft ${mic.state === 'listening' ? 'speaking bg-ink text-paper' : 'bg-signal hover:bg-signal-deep'}`}
-    >
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-        {mic.state === 'listening' ? (
-          <rect x="4" y="4" width="12" height="12" rx="1.5" />
-        ) : (
-          <path d="M10 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3M4 9v1a6 6 0 0 0 5 5.900V19h2v-3.100A6 6 0 0 0 16 10V9h-2v1a4 4 0 0 1-8 0V9z" />
-        )}
+  const said = question ? heard : text
+  const waiting = busy && stages.length === 0
+  const likely = stage?.spots.length ?? 0
+  const close = stage !== null && stage.radius <= 150
+
+  const micButton = (label: string) => (
+    <button type="button" onClick={talk} disabled={busy || !ready || talking} className="button button-main h-16 w-full text-xl">
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path d="M10 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3M4 9v1a6 6 0 0 0 5 5.9V19h2v-3.1A6 6 0 0 0 16 10V9h-2v1a4 4 0 0 1-8 0V9z" />
       </svg>
-      {{ off: question ? 'Say it' : 'Speak', starting: 'Starting…', listening: 'Done', finishing: 'Finishing…' }[mic.state]}
+      {label}
+    </button>
+  )
+
+  const trouble = problem && (
+    <p role="alert" className="mt-3 font-semibold text-stop">
+      {problem}{' '}
+      {!ready && (
+        <button type="button" onClick={() => load(area)} className="cursor-pointer whitespace-nowrap underline underline-offset-4">
+          Try again
+        </button>
+      )}
+    </p>
+  )
+
+  function panel() {
+    if (talking || waiting) {
+      return (
+        <div>
+          <p lang="hi" className={`min-h-[2lh] text-2xl leading-tight font-semibold ${said ? '' : 'text-soft'}`}>
+            {said || (question ? 'Say haan, nahi or pata nahi' : 'Listening…')}
+          </p>
+          <div className="mt-4 h-1 overflow-clip rounded-full bg-field" aria-hidden="true">
+            <div ref={level} className="level h-full origin-left bg-ink" />
+          </div>
+          <button type="button" onClick={() => mic.stop()} disabled={mic.state !== 'listening'} className="button button-main mt-4 h-14 w-full text-lg">
+            {waiting || mic.state === 'finishing' ? 'Finding the place…' : mic.state === 'starting' ? 'Starting…' : 'Done'}
+          </button>
+        </div>
+      )
+    }
+    if (stages.length === 0) {
+      return (
+        <form onSubmit={submit}>
+          <h2 className="text-2xl leading-tight font-bold text-balance">Explain the way, like you would on a call</h2>
+          <div className="mt-4">{micButton('Speak')}</div>
+          <div className="mt-3 flex items-end gap-2">
+            <textarea
+              id="said"
+              aria-label="Or type the directions"
+              ref={box}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event)
+              }}
+              maxLength={400}
+              rows={1}
+              placeholder="Or type: Metro se left…"
+              className="field-sizing-content block max-h-32 min-h-12 min-w-0 flex-1 resize-none rounded-md bg-field px-3 py-3 text-base leading-6 placeholder:text-soft"
+            />
+            <button disabled={!ready} className="button button-plain h-12 px-5">
+              Find
+            </button>
+          </div>
+          {trouble}
+          {ready && (
+            <div className="mt-4">
+              <p className="text-sm text-soft">New to the area? Try an example</p>
+              <ul className="mt-1 divide-y divide-line">
+                {start.examples.map((example) => (
+                  <li key={example}>
+                    <button
+                      type="button"
+                      onClick={() => find(example)}
+                      className="block w-full cursor-pointer truncate py-3 text-left font-medium underline-offset-4 hover:underline"
+                    >
+                      {example}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </form>
+      )
+    }
+    if (!found && stage) {
+      return (
+        <div>
+          <p key={shown} className="arrive text-2xl leading-tight font-bold">
+            {stage.phrase}
+          </p>
+          <p className="mt-1 text-soft tabular-nums">
+            {stage.known ? `${likely.toLocaleString('en-IN')} likely ${likely === 1 ? 'spot' : 'spots'} left` : 'Not on our map'}
+          </p>
+        </div>
+      )
+    }
+    if (question) {
+      return (
+        <div className="arrive" key={question.english}>
+          <p lang="hi" className="text-2xl leading-tight font-bold text-balance">
+            {question.hindi}
+          </p>
+          <p className="mt-1 leading-snug text-soft">
+            {question.english}{' '}
+            <button
+              type="button"
+              onClick={() => voice.current?.play().catch(() => {})}
+              className="cursor-pointer py-1 font-semibold whitespace-nowrap text-ink underline underline-offset-4"
+            >
+              Hear it
+            </button>
+          </p>
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            {([['Yes', true], ['No', false], ['Not sure', null]] as const).map(([label, yes]) => (
+              <button key={label} type="button" disabled={busy} onClick={() => reply(yes)} className="button button-plain h-16 text-lg">
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2">{micButton('Say it')}</div>
+          {trouble}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4">{mapsLink('py-2 font-semibold underline underline-offset-4')}{changeButton}</div>
+        </div>
+      )
+    }
+    return (
+      <div className="arrive">
+        <p className="text-3xl leading-tight font-bold">{close ? 'It should be here' : 'Somewhere around here'}</p>
+        <p className="mt-1 text-lg leading-snug text-soft">
+          {close
+            ? `Most likely within ${stage?.radius} m of the pin.`
+            : `Still unsure: most likely within ${stage?.radius} m of the pin. Add another landmark or turn to narrow it down.`}
+        </p>
+        <div className="mt-4">{mapsLink('button button-main h-16 w-full text-xl')}</div>
+        <ol aria-label="What we understood" className="mt-4 leading-snug">
+          {stages.slice(0, stages.length - answered).map((step, i) => (
+            <li key={i} className="inline">
+              {i > 0 && <span className="text-soft">, then </span>}
+              <span className={step.known ? '' : 'line-through decoration-stop decoration-2'}>{i > 0 ? step.phrase.charAt(0).toLowerCase() + step.phrase.slice(1) : step.phrase}</span>
+              {!step.known && <span className="font-semibold text-stop"> (not on our map)</span>}
+            </li>
+          ))}
+        </ol>
+        {trouble}
+        <div className="mt-1">{changeButton}</div>
+      </div>
+    )
+  }
+
+  const mapsLink = (look: string) =>
+    stage?.best && (
+      <a href={`https://www.google.com/maps/search/?api=1&query=${stage.best[0]},${stage.best[1]}`} target="_blank" rel="noreferrer" className={look}>
+        Open in Google Maps
+      </a>
+    )
+  const changeButton = (
+    <button type="button" onClick={again} className="cursor-pointer py-2.5 font-semibold whitespace-nowrap underline underline-offset-4">
+      Change the directions
     </button>
   )
 
   return (
     <main className="relative h-dvh overflow-clip font-sans">
-      {start && <LiveMap place={named(start)} dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} />}
+      {start && (
+        <LiveMap place={named(start)} dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} onLiveMap={() => setLive(true)} />
+      )}
 
-      <header className="absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] rounded-t-2xl rounded-b-sm border-2 border-ink bg-signal px-3.5 pt-2 pb-1 md:left-6 md:top-6">
-        <h1 className="text-xl leading-none font-bold">Thereabouts</h1>
-        <div className="relative">
+      <header className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-night px-4 pt-[env(safe-area-inset-top)] text-moon md:right-auto md:left-6 md:w-96 md:px-0">
+        <h1 className="flex items-center gap-2 text-xl font-bold">
+          <svg width="18" height="22" viewBox="0 0 38 48" aria-hidden="true">
+            <path d="M4 46V19a15 15 0 0 1 30 0v27z" className="fill-moon" />
+            <path d="M4 21v-2a15 15 0 0 1 30 0v2z" className="fill-signal" />
+          </svg>
+          Thereabouts
+        </h1>
+        <div className="relative min-w-0">
           <select
             aria-label="Area"
             value={area}
             onChange={(event) => moveTo(event.target.value)}
             disabled={!start || busy || talking || (!ready && !problem)}
-            className="block h-8 cursor-pointer appearance-none rounded-sm bg-transparent pr-6 text-base font-medium disabled:cursor-default disabled:opacity-100 md:text-sm"
+            className="block h-12 max-w-full cursor-pointer appearance-none truncate rounded-md bg-night pr-6 text-right text-base disabled:cursor-default disabled:opacity-100"
           >
             {start ? (
               start.areas.map(({ key, name }) => (
                 <option key={key} value={key}>
-                  {name}
+                  {name.split(',')[0]}
                 </option>
               ))
             ) : (
               <option value={area}>Finding the map…</option>
             )}
           </select>
-          <svg
-            width="12"
-            height="8"
-            viewBox="0 0 12 8"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-            className="pointer-events-none absolute top-3 right-1"
-          >
+          <svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="pointer-events-none absolute top-5 right-1">
             <path d="M1 1.5l5 5 5-5" />
           </svg>
         </div>
@@ -235,166 +389,20 @@ export function App() {
       <section
         id="panel"
         aria-label="Directions"
-        className="absolute inset-x-0 bottom-0 max-h-[70dvh] overflow-y-auto border-t-2 border-ink bg-paper px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:left-6 md:max-h-[calc(100dvh-8rem)] md:w-96 md:rounded-lg md:border-2 md:p-5"
+        aria-live="polite"
+        className="absolute inset-x-0 bottom-0 max-h-[70dvh] overflow-y-auto border-t border-line bg-paper px-4 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:left-6 md:max-h-[calc(100dvh-6rem)] md:w-96 md:rounded-lg md:border md:px-5"
       >
-        {stages.length === 0 ? (
-          <form onSubmit={submit}>
-            <label htmlFor="said" className="block text-lg leading-snug font-semibold">
-              Explain the way, like you would on a call
-            </label>
-            <textarea
-              id="said"
-              ref={box}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event)
-              }}
-              maxLength={400}
-              rows={2}
-              readOnly={talking}
-              placeholder={talking ? 'Listening…' : 'Metro se left, phir bank ke baad right…'}
-              className="mt-2 block w-full resize-none rounded-md border-2 border-line bg-field px-3 py-2 text-base placeholder:text-soft focus:border-ink focus:outline-none"
-            />
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {micButton}
-              <button
-                disabled={busy || !ready || talking}
-                className="h-14 cursor-pointer rounded-md border-2 border-ink bg-paper text-lg font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft"
-              >
-                {busy ? 'Finding…' : 'Find the place'}
-              </button>
-            </div>
-            {problem && (
-              <p role="alert" className="mt-2 font-medium text-stop">
-                {problem}{' '}
-                {!ready && (
-                  <button type="button" onClick={() => load(area)} className="cursor-pointer whitespace-nowrap underline">
-                    Try again
-                  </button>
-                )}
-              </p>
-            )}
-            {ready && (
-              <div className="mt-3">
-                <p className="text-sm font-medium text-soft">New to the area? Try one of these</p>
-                <ul className="divide-y divide-line">
-                  {start.examples.map((said) => (
-                    <li key={said}>
-                      <button
-                        type="button"
-                        disabled={busy || talking}
-                        onClick={() => find(said)}
-                        className="w-full cursor-pointer py-2.5 text-left leading-snug underline-offset-4 hover:underline disabled:cursor-default"
-                      >
-                        {said}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </form>
-        ) : (
-          <div>
-            <p className="leading-snug text-soft">{text}</p>
-            <ol aria-label="What we understood" className="mt-3 flex flex-wrap gap-2">
-              {stages.slice(0, shown).map((step, i) => (
-                <li
-                  key={i}
-                  className={`arrive rounded-md border-2 border-ink px-2.5 py-1 leading-snug font-semibold ${i === shown - 1 && !found ? 'bg-signal' : 'bg-paper'}`}
-                >
-                  {step.phrase}
-                  {!step.known && <span className="block text-sm font-normal">not on our map</span>}
-                </li>
-              ))}
-            </ol>
-            {found && question && (
-              <div className="arrive mt-4" key={question.english}>
-                <p lang="hi" className="text-xl leading-tight font-bold">
-                  {question.hindi}
-                </p>
-                <p className="mt-1 leading-snug text-soft">
-                  {question.english}{' '}
-                  <button
-                    type="button"
-                    onClick={() => voice.current?.play().catch(() => {})}
-                    disabled={talking}
-                    className="cursor-pointer py-1 font-medium whitespace-nowrap text-ink underline underline-offset-4 disabled:text-soft"
-                  >
-                    Hear it
-                  </button>
-                </p>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {([['Yes', true], ['No', false], ['Not sure', null]] as const).map(([label, yes]) => (
-                    <button
-                      key={label}
-                      type="button"
-                      disabled={busy || talking}
-                      onClick={() => reply(yes)}
-                      className="h-12 cursor-pointer rounded-md border-2 border-ink bg-paper font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:text-soft"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-2 grid">{micButton}</div>
-                {talking && <p className="mt-1 leading-snug text-soft">{heard || 'Say haan, nahi or pata nahi'}</p>}
-              </div>
-            )}
-            {problem && (
-              <p role="alert" className="mt-2 font-medium text-stop">
-                {problem}
-              </p>
-            )}
-            <div aria-live="polite" className="mt-4">
-              {found && stage?.best && (
-                <div className="arrive">
-                  <p className={`${question ? 'text-lg' : 'text-2xl'} leading-tight font-bold`}>
-                    {stage.radius <= 150 ? 'It should be here' : 'Somewhere around here'}
-                  </p>
-                  <p className="mt-1 leading-snug text-soft">
-                    {stage.radius <= 150
-                      ? `Most likely within ${stage.radius} m of the pin.`
-                      : `Still unsure: most likely within ${stage.radius} m of the pin. ${question ? 'Your answer can help.' : 'Add another landmark or turn to narrow it down.'}`}
-                  </p>
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${stage.best[0]},${stage.best[1]}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`mt-3 flex h-12 items-center justify-center rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px ${question ? 'bg-paper hover:bg-field' : 'bg-signal hover:bg-signal-deep'}`}
-                  >
-                    Open in Google Maps
-                  </a>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={again}
-              className="mt-2 h-11 w-full cursor-pointer rounded-md font-semibold whitespace-nowrap underline underline-offset-4 hover:bg-field"
-            >
-              Change the directions
-            </button>
-          </div>
-        )}
-        <p className="mt-3 text-xs text-soft">
-          Map ©{' '}
-          <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-            OpenStreetMap contributors
-          </a>
-          ,{' '}
-          <a className="underline" href="https://protomaps.com" target="_blank" rel="noreferrer">
-            Protomaps
-          </a>
-          ,{' '}
-          <a className="underline" href="https://openmaptiles.org" target="_blank" rel="noreferrer">
-            OpenMapTiles
-          </a>
-          ,{' '}
-          <a className="underline" href="https://openfreemap.org" target="_blank" rel="noreferrer">
-            OpenFreeMap
-          </a>
+        {panel()}
+        <p className="mt-2 text-xs whitespace-nowrap text-soft">
+          ©{' '}
+          {CREDITS.slice(0, live ? 4 : 2).map(([name, link], i) => (
+            <span key={name}>
+              {i > 0 && ', '}
+              <a className="underline" href={link} target="_blank" rel="noreferrer">
+                {name}
+              </a>
+            </span>
+          ))}
         </p>
       </section>
     </main>

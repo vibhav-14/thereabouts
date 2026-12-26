@@ -66,22 +66,44 @@ export function prepare(lat: number, lon: number, metres: number) {
   }
 }
 
-const PAPER = '#f2f2f0'
-const ROAD = '#ffffff'
-const SMALL_ROAD = '#e2e2df'
-const GREEN = '#e6eae2'
+const LAND = '#18212b'
+const BUILDING = '#1f2a36'
+const ROAD = '#465566'
+const SMALL_ROAD = '#2f3c4a'
+const LANE = '#283440'
+const GREEN = '#1a2a2c'
+const WATER = '#102c40'
+const NAME = '#b4bfca'
+const AREA_NAME = '#93a1af'
 const COLOURS = {
-  ...namedFlavor('white'),
-  background: PAPER, earth: PAPER, buildings: '#e8e8e3', water: '#c5cccf', pedestrian: '#ededea',
+  ...namedFlavor('black'),
+  background: LAND, earth: LAND, buildings: BUILDING, water: WATER, pedestrian: LAND, pier: LANE, runway: LANE,
   park_a: GREEN, park_b: GREEN, wood_a: GREEN, wood_b: GREEN, scrub_a: GREEN, scrub_b: GREEN,
-  hospital: '#eeeeeb', school: '#eeeeeb', industrial: '#efefec', military: '#efefec', aerodrome: '#efefec', zoo: '#efefec', glacier: '#efefec', sand: '#efefec',
-  highway: ROAD, major: ROAD, link: ROAD, minor_a: SMALL_ROAD, minor_b: SMALL_ROAD, minor_service: '#e9e9e6', other: '#e9e9e6',
-  bridges_highway: ROAD, bridges_major: ROAD, bridges_link: ROAD, bridges_minor: SMALL_ROAD, bridges_other: '#e9e9e6',
-  highway_casing_early: '#d3d3cf', highway_casing_late: '#d3d3cf', major_casing_early: '#d3d3cf', major_casing_late: '#d3d3cf',
-  link_casing: '#d3d3cf', bridges_highway_casing: '#d3d3cf', bridges_major_casing: '#d3d3cf', bridges_link_casing: '#d3d3cf',
-  minor_casing: PAPER, minor_service_casing: PAPER, bridges_minor_casing: PAPER, bridges_other_casing: PAPER,
-  railway: '#cfcfcb', roads_label_minor: '#6b6b68', roads_label_major: '#5c5c59', subplace_label: '#7a7a76',
-  roads_label_minor_halo: PAPER, roads_label_major_halo: ROAD, subplace_label_halo: PAPER, city_label_halo: PAPER,
+  hospital: LAND, school: LAND, industrial: LAND, military: LAND, aerodrome: LAND, zoo: LAND, glacier: LAND, sand: LAND, beach: LAND,
+  highway: ROAD, major: ROAD, link: ROAD, minor_a: SMALL_ROAD, minor_b: SMALL_ROAD, minor_service: LANE, other: LANE,
+  bridges_highway: ROAD, bridges_major: ROAD, bridges_link: ROAD, bridges_minor: SMALL_ROAD, bridges_other: LANE,
+  tunnel_highway: SMALL_ROAD, tunnel_major: SMALL_ROAD, tunnel_link: SMALL_ROAD, tunnel_minor: LANE, tunnel_other: LANE,
+  highway_casing_early: LAND, highway_casing_late: LAND, major_casing_early: LAND, major_casing_late: LAND, link_casing: LAND,
+  bridges_highway_casing: LAND, bridges_major_casing: LAND, bridges_link_casing: LAND, bridges_minor_casing: LAND, bridges_other_casing: LAND,
+  minor_casing: LAND, minor_service_casing: LAND, railway: '#3b4754', boundaries: '#3b4754',
+  roads_label_minor: NAME, roads_label_major: '#d5dce3', subplace_label: AREA_NAME, city_label: NAME,
+  roads_label_minor_halo: LAND, roads_label_major_halo: LAND, subplace_label_halo: LAND, city_label_halo: LAND,
+}
+
+/** The live map in our colours, so that its edge with ours hardly shows. */
+function atNight(layer: LayerSpecification): LayerSpecification {
+  const about = 'source-layer' in layer ? (layer['source-layer'] ?? '') : ''
+  if (layer.type === 'symbol') return { ...layer, paint: { 'text-color': about === 'place' ? AREA_NAME : NAME, 'text-halo-color': LAND, 'text-halo-width': 1 } }
+  if (layer.type === 'fill') {
+    const colour = { water: WATER, building: BUILDING, park: GREEN, landcover: GREEN }[about] ?? LAND
+    return { ...layer, paint: { 'fill-color': colour } }
+  }
+  if (layer.type === 'line') {
+    const width = layer.paint?.['line-width']
+    const colour = about === 'waterway' ? WATER : layer.id.includes('casing') ? LAND : /motorway|major/.test(layer.id) ? ROAD : SMALL_ROAD
+    return { ...layer, paint: { 'line-color': colour, ...(width !== undefined && { 'line-width': width }) } }
+  }
+  return layer
 }
 
 const needsIcons = (layer: LayerSpecification) => layer.type === 'symbol' && layer.layout?.['icon-image'] !== undefined
@@ -107,7 +129,7 @@ function covers(view: MapLibre, [west, south, east, north]: Box) {
 }
 
 /** Adds the live map under ours the first time someone looks further out. Ours covers it wherever we have streets. */
-export function addLiveMap(view: MapLibre, centre: LngLat) {
+export function addLiveMap(view: MapLibre, centre: LngLat, onAdded: () => void) {
   const box = savedAround(centre.lat, centre.lng)?.[1]
   let asked = false
   async function look() {
@@ -116,11 +138,12 @@ export function addLiveMap(view: MapLibre, centre: LngLat) {
     try {
       const style: StyleSpecification = await (await fetch(LIVE)).json()
       view.addSource('live', style.sources.openmaptiles)
+      onAdded()
       for (const layer of style.layers) {
         if (!('source' in layer) || layer.source !== 'openmaptiles' || needsIcons(layer)) continue
         const own = { ...layer, id: `live-${layer.id}`, source: 'live' } as LayerSpecification
         if (own.type === 'symbol') own.layout = { ...own.layout, 'text-font': ['Noto Sans Regular'] } // a font we have saved
-        view.addLayer(own, 'earth')
+        view.addLayer(atNight(own), 'earth')
       }
     } catch {
       asked = false // our own streets still work, so try again when the view next moves
