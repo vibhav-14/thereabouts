@@ -13,12 +13,15 @@ address it prints. It sends `/api` requests to the server on port 8000.
 - `src/thereabouts/server.py`: the server. `GET /api/start` gives the first dots and examples of an area.
   `POST /api/locate` gives the dots, pin and circle after each phrase, and the way to the pin.
   `POST /api/answer` takes a yes, no or not sure and moves the pin. `POST /api/say` speaks our question.
+  `POST /api/clear` checks whether the words alone lead to the pin. `POST /api/retell` writes the directions in
+  Kannada or Hindi, and `POST /api/retell/voice` speaks them.
   `/api/listen` takes live sound from the microphone and sends back the words, with the
   landmarks it notices in them.
   Each of them takes the `area`, such as `lajpat-nagar`, and uses Indiranagar without one.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle, pin, the way and the names of landmarks
+- `src/Result.tsx`: the result, the clear check, languages and sending
 - `src/share.ts`: the message for WhatsApp
 - `src/tiles.ts`: the street map. In our areas it uses the copy in `public/map`, and anywhere else it uses OpenFreeMap
 - `save-map.sh`: saves the streets of one area from [Protomaps](https://docs.protomaps.com), inside its box in `src/saved.json`

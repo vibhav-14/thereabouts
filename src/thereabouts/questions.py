@@ -73,12 +73,12 @@ class Questions:
         shares = [s.share for s in answer.spots]
         nearby: dict[Landmark, float] = defaultdict(float)
         for spot in answer.spots:
-            for about in self._around(spot):
+            for about in self.around(spot):
                 nearby[about] += spot.share
-        told, asked = _landmarks(said), {r.about for r in replies}
+        told, asked = landmarks_in(said), {r.about for r in replies}
         chances = {about: [self._says_yes(s, about) for s in answer.spots] for about, share in nearby.items()
                    if share >= WORTH_COMPARING * sum(shares) and about not in asked
-                   and not any(_already_told(about, landmark) for landmark in told)}
+                   and not any(already_told(about, landmark) for landmark in told)}
         if not chances:
             return None
         shortlist = sorted(chances, key=lambda about: -_knows(about) * _tells_apart(shares, chances[about]))[:SHORTLIST]
@@ -133,11 +133,11 @@ class Questions:
 
     def _says_yes(self, spot: Spot, about: Landmark) -> float:
         """How likely someone standing there would say that it is right near, or that they are on that street."""
-        metres = self._around(spot).get(about, math.inf)
+        metres = self.around(spot).get(about, math.inf)
         closeness = min(1.0, max(0.0, (FAR - metres) / (FAR - NEAR)))
         return SAYS_YES_FAR + (SAYS_YES_NEAR - SAYS_YES_FAR) * closeness
 
-    def _around(self, spot: Spot) -> dict[Landmark, float]:
+    def around(self, spot: Spot) -> dict[Landmark, float]:
         """What we could ask about within FAR, with the distance to the closest one. The street is at 0."""
         key = (spot.lat, spot.lon)
         if key not in self._seen:
@@ -165,7 +165,12 @@ def wording(about: Landmark) -> str:
 def in_english(about: Landmark) -> str:
     if not about.name:
         return f"Is there {a_kind(about.kind)} near the place?"
-    return f"Is the place {'near' if about.kind else 'on'} {about.name}?"
+    return f"Is the place {whereabouts(about)}?"
+
+
+def whereabouts(about: Landmark) -> str:
+    """"near HDFC Bank", "near a park" or "on 16th Cross Road"."""
+    return f"{'near' if about.kind else 'on'} {about.name or a_kind(about.kind)}"
 
 
 def a_kind(kind: str) -> str:
@@ -193,7 +198,7 @@ def _knows(about: Landmark) -> float:
     return 1.0 if not about.name else KNOWS_NAME if about.kind else KNOWS_STREET
 
 
-def _already_told(about: Landmark, said: Landmark) -> bool:
+def already_told(about: Landmark, said: Landmark) -> bool:
     """Whether they told us this themselves. After "a bank", it still helps to ask if it is HDFC Bank."""
     heard = set(sound_words(said.name or ""))
     if not about.name:          # "Ganesh Temple" is a temple, even when no kind came with it
@@ -202,7 +207,7 @@ def _already_told(about: Landmark, said: Landmark) -> bool:
     return bool(heard) and (heard <= asked or asked <= heard)
 
 
-def _landmarks(said: Directions) -> list[Landmark]:
+def landmarks_in(said: Directions) -> list[Landmark]:
     return [m for m in (said.start, *(m.after for m in said.moves), said.end and said.end.near) if m]
 
 

@@ -23,7 +23,7 @@ export interface Stage {
 }
 
 // A kind alone is any temple, with a name it is that temple, and a name alone is a street.
-interface Landmark {
+export interface Landmark {
   kind: string | null
   name: string | null
 }
@@ -73,6 +73,38 @@ export const answer = (area: string, steps: unknown, replies: Reply[]) =>
 export async function spoken(area: string, { kind, name }: Question): Promise<Blob | null> {
   const response = await send('/api/say', { area, kind, name })
   return response?.ok ? response.blob().catch(() => null) : null
+}
+
+/** Whether the words alone lead to the pin. "places" is how many places they fit on our map. */
+export interface Check {
+  clear: boolean
+  places: number
+  add: (Landmark & { english: string }) | null
+}
+
+/** Null if it cannot be checked. The pin can still be sent. */
+export async function checkWords(area: string, steps: unknown, pin: Point): Promise<Check | null> {
+  const response = await send('/api/clear', { area, steps, pin })
+  return response?.ok ? response.json().catch(() => null) : null
+}
+
+export type Language = 'kannada' | 'hindi'
+
+export interface Retold {
+  language: Language
+  text: string
+  ticket: string // proves to the server that it wrote the text, when we ask for the voice
+}
+
+export const retell = async (area: string, steps: unknown, add: Landmark | null, language: Language): Promise<Retold> => ({
+  language,
+  ...(await post<{ text: string; ticket: string }>('/api/retell', { area, steps, language, add: add && { kind: add.kind, name: add.name } })),
+})
+
+export async function retoldVoice(retold: Retold): Promise<Blob> {
+  const response = await send('/api/retell/voice', retold)
+  if (!response?.ok) throw new Error('Could not make the voice clip. Try again in a moment.')
+  return response.blob()
 }
 
 const send = (url: string, data: unknown) =>

@@ -19,6 +19,10 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 - **Watch the doubt shrink.** After each phrase, the places that no longer fit fade away.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
 - **See the way.** When it is sure enough, a line shows the route it understood, past the landmarks you named.
+- **Drag the pin** to your exact gate if it is a little off.
+- **Know if they could get lost.** It checks whether your words alone lead to the pin. If they fit several places, it
+  suggests a landmark to add.
+- **Send it in Kannada or Hindi,** as text or a voice clip. Every turn, count and name is checked after translating.
 - **Send it.** One tap opens WhatsApp with your directions and the pin written out. You choose who gets it.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 

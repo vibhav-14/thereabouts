@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { answer, getStart, type Heard, locate, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
+import { answer, getStart, type Heard, locate, type Point, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
 import { LiveMap } from './LiveMap'
 import { understand } from './reply'
-import { googleMaps, message, whatsApp } from './share'
+import { Result } from './Result'
+import { googleMaps } from './share'
 import { useMic } from './useMic'
 
 const STEP_MS = 1100
@@ -28,7 +29,7 @@ export function App() {
   const [shown, setShown] = useState(0)
   const [way, setWay] = useState<Way | null>(null)
   const [noticed, setNoticed] = useState<Heard[]>([]) // landmarks lit up while speaking
-  const [copied, setCopied] = useState(false)
+  const [moved, setMoved] = useState<Point | null>(null) // where someone dragged the pin
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [steps, setSteps] = useState<unknown>(null)
@@ -81,6 +82,7 @@ export function App() {
     history.replaceState(null, '', `?${new URLSearchParams({ area })}`) // so that the link can be shared
     setText('')
     setQuestion(null)
+    setMoved(null)
     setStages([])
     setShown(0)
     load(area)
@@ -175,6 +177,7 @@ export function App() {
       setStages(result.stages)
       setWay(result.way)
       setSteps(result.steps)
+      setMoved(null)
       setQuestion(result.question)
       setReplies([])
       setAnswered(0)
@@ -197,6 +200,7 @@ export function App() {
   function again() {
     mic.cancel()
     setQuestion(null)
+    setMoved(null)
     setProblem('')
     setStages([])
     setShown(0)
@@ -206,18 +210,6 @@ export function App() {
   const said = question ? heard : text
   const waiting = busy && stages.length === 0
   const likely = stage?.spots.length ?? 0
-  const close = stage !== null && stage.radius <= 150
-  const toSend = stage?.best ? message(text, stage.best, stage.radius, close) : ''
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(toSend)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      setProblem('Your browser did not allow copying. Use WhatsApp or Google Maps instead.')
-    }
-  }
 
   const micButton = (label: string) => (
     <button type="button" onClick={talk} disabled={busy || !ready || talking} className="button button-main h-16 w-full text-xl">
@@ -347,44 +339,26 @@ export function App() {
         </div>
       )
     }
-    return (
-      <div className="arrive">
-        <p className="text-3xl leading-tight font-bold">{close ? 'It should be here' : 'Somewhere around here'}</p>
-        <p className="mt-1 text-lg leading-snug text-soft">
-          {close
-            ? `Most likely within ${stage?.radius} m of the pin.`
-            : `Still unsure: most likely within ${stage?.radius} m of the pin. Add another landmark or turn to narrow it down.`}
-        </p>
-        {text && stage?.best && (
-          <a href={whatsApp(toSend)} target="_blank" rel="noreferrer" className="button button-main mt-4 h-16 w-full text-xl">
-            Send on WhatsApp
-          </a>
-        )}
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {mapsLink('button button-plain h-12', 'Google Maps')}
-          <button type="button" onClick={copy} className="button button-plain h-12">
-            <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-          </button>
-        </div>
-        <ol aria-label="What we understood" className="mt-4 leading-snug">
-          {stages.slice(0, stages.length - answered).map((step, i) => (
-            <li key={i} className="inline">
-              {i > 0 && <span className="text-soft">, then </span>}
-              <span className={step.known ? '' : 'line-through decoration-stop decoration-2'}>{i > 0 ? step.phrase.charAt(0).toLowerCase() + step.phrase.slice(1) : step.phrase}</span>
-              {!step.known && <span className="font-semibold text-stop"> (not on our map)</span>}
-            </li>
-          ))}
-        </ol>
+    return stage && (
+      <Result
+        area={area}
+        text={text}
+        steps={steps}
+        stage={stage}
+        understood={stages.slice(0, stages.length - answered)}
+        moved={moved}
+        onPutBack={() => setMoved(null)}
+      >
         {trouble}
         <div className="mt-1">{changeButton}</div>
-      </div>
+      </Result>
     )
   }
 
-  const mapsLink = (look: string, label = 'Open in Google Maps') =>
+  const mapsLink = (look: string) =>
     stage?.best && (
       <a href={googleMaps(stage.best)} target="_blank" rel="noreferrer" className={look}>
-        {label}
+        Open in Google Maps
       </a>
     )
   const changeButton = (
@@ -405,6 +379,9 @@ export function App() {
           way={way}
           shown={shown}
           noticed={stages.length === 0 && (talking || busy) ? noticed : NOTHING}
+          movable={found && !question}
+          moved={moved}
+          onMove={setMoved}
           onLiveMap={() => setLive(true)}
         />
       )}

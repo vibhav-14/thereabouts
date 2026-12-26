@@ -6,7 +6,10 @@ Directions and recordings are never stored or logged, because they may describe 
 """
 
 import asyncio
+import hashlib
+import hmac
 import math
+import secrets
 import time
 from collections import deque
 from collections.abc import AsyncIterator
@@ -24,9 +27,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .areas import AREAS, HOME, Area
+from .clear import check
 from .engine import Answer, MapEngine
 from .parse import to_steps
-from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, wording
+from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, whereabouts, wording
+from .retell import LANGUAGES, retell
 from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
 from .spotting import Spotter
 from .steps import Directions, End, Landmark, Move
@@ -99,6 +104,25 @@ class Replies(InArea):
     replies: list[OneReply] = Field(min_length=1, max_length=MOST_QUESTIONS)
 
 
+class Ready(InArea):
+    """Directions with their final pin."""
+
+    steps: Steps
+    pin: tuple[Annotated[float, Field(ge=-90, le=90)], Annotated[float, Field(ge=-180, le=180)]]
+
+
+class Retell(InArea):
+    steps: Steps
+    add: Mark | None = None
+    language: Literal[*LANGUAGES]
+
+
+class Retold(BaseModel):
+    language: Literal[*LANGUAGES]
+    text: str = Field(max_length=2500)
+    ticket: str = Field(max_length=64)
+
+
 class Limit:
     """Counts requests in memory. Enough for one small server."""
 
@@ -136,6 +160,8 @@ async def _lifespan(app: FastAPI):
         guide(key)                  # now, so that nobody waits for it later
     app.state.voice = {}            # landmark -> the question about it, spoken
     app.state.limit = Limit()
+    app.state.checks = Limit()      # these use no credits, so they do not count towards the other limit
+    app.state.secret = secrets.token_bytes(32)
     app.state.sarvam = None
     yield
     if app.state.sarvam:
@@ -210,6 +236,58 @@ async def say(mark: Aloud, request: Request) -> Response:
             state.voice.pop(next(iter(state.voice)), None)      # the oldest
         state.voice[about] = audio
     return Response(audio, media_type="audio/wav")
+
+
+@app.post("/api/clear")
+async def clear(body: Ready, request: Request) -> dict:
+    """Whether the words alone lead to the pin, and a landmark to add if they do not."""
+    if not request.app.state.checks.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
+    here = guide(body.area)
+    said = Directions.from_dict(body.steps.model_dump())
+    found = await asyncio.to_thread(check, here.engine, here.questions, said, body.pin)
+    return {"clear": found.clear, "places": found.places,
+            "add": found.add and {**asdict(found.add), "english": whereabouts(found.add)}}
+
+
+@app.post("/api/retell")
+async def retell_it(body: Retell, request: Request) -> dict:
+    """The directions in another language. The ticket lets the page ask for this text to be spoken."""
+    state = request.app.state
+    add = _ours(guide(body.area), body.add) if body.add else None
+    if not state.limit.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
+    said = Directions.from_dict(body.steps.model_dump())
+    try:
+        text = await retell(_sarvam(state), said, add, LANGUAGES[body.language])
+    except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
+        print(f"retell failed: {type(error).__name__}")
+        raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
+    if not text:
+        raise HTTPException(422, "Could not translate this without losing a turn or a name. Send your own words instead.")
+    return {"text": text, "ticket": _ticket(state, body.language, text)}
+
+
+@app.post("/api/retell/voice")
+async def retell_aloud(body: Retold, request: Request) -> Response:
+    """Speaks a translation that we made. Nothing is kept, so the page brings the text back with its ticket."""
+    state = request.app.state
+    if not hmac.compare_digest(_ticket(state, body.language, body.text).encode(), body.ticket.encode()):
+        raise HTTPException(422, "That is not one of our translations.")
+    if not state.limit.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
+    language = LANGUAGES[body.language]
+    try:
+        audio = await _sarvam(state).speak(body.text, language.code, language.voice, "mp3")
+    except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
+        print(f"voice failed: {type(error).__name__}")
+        raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
+    return Response(audio, media_type="audio/mpeg")
+
+
+def _ticket(state, language: str, text: str) -> str:
+    """Only we can make one, so nobody can have other sentences spoken on our credits."""
+    return hmac.new(state.secret, f"{language}\n{text}".encode(), hashlib.sha256).hexdigest()
 
 
 @app.websocket("/api/listen")
