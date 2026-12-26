@@ -175,7 +175,7 @@ export function App() {
 
   return (
     <main className="relative h-dvh overflow-clip font-sans">
-      {start && <LiveMap centre={start.centre} dots={start.dots} stage={stage} found={found} />}
+      {start && <LiveMap dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} />}
 
       <header className="absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] rounded-t-2xl rounded-b-sm border-2 border-ink bg-signal px-3.5 pt-2 pb-1 md:left-6 md:top-6">
         <h1 className="text-xl leading-none font-bold">Thereabouts</h1>

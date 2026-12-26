@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -134,6 +135,7 @@ async def _lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Thereabouts", lifespan=_lifespan)
+app.add_middleware(GZipMiddleware)      # the page is a quarter of the size, which matters on a phone
 
 
 @app.get("/api/start")
