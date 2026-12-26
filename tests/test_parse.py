@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from thereabouts.landmarks import KINDS, known_kind
-from thereabouts.parse import EXAMPLES, INSTRUCTIONS, tidy, to_steps
+from thereabouts.parse import EXAMPLES, INSTRUCTIONS, _tidy, tidy, to_steps
 from thereabouts.parse_check import CASES, MORE, SETS, differences
 from thereabouts.phrases import DISTANCES, DISTANCES_FINAL, FINAL, PRACTICE
 from thereabouts.sarvam import Sarvam
@@ -34,6 +34,11 @@ def test_everyday_words_are_not_names():
                             End(Landmark("pharmacy", "Apollo Pharmacy"))))
     assert steps == Directions(Landmark("pharmacy"), (Move("left", Landmark("temple")),),
                                End(Landmark("pharmacy", "Apollo Pharmacy")))
+
+
+def test_lal_is_a_name_unless_it_is_lal_batti():
+    assert _tidy(Landmark("pharmacy", "Lal Medical")) == Landmark("pharmacy", "Lal Medical")
+    assert known_kind(_tidy(Landmark(None, "lal batti")).name) == "traffic_signal"
 
 
 def test_proper_name_given_as_a_kind_becomes_a_name():

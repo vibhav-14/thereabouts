@@ -35,7 +35,7 @@ KINDS: dict[str, dict[str, set[str]]] = {
     "police_station": {"amenity": {"police"}},
     "post_office": {"amenity": {"post_office"}},
     "cinema": {"amenity": {"cinema", "theatre"}},
-    "market": {"amenity": {"marketplace"}},
+    "market": {"amenity": {"marketplace"}, "landuse": {"retail", "commercial"}},
     "community_hall": {"amenity": {"community_centre", "events_venue"}},
     "restaurant": {"amenity": {"restaurant", "fast_food", "food_court"}},
     # In south India "hotel" often means a place to eat.
@@ -92,7 +92,8 @@ KINDS |= {
 
 ALIASES = {
     "mandir": "temple", "masjid": "mosque", "gurdwara": "gurudwara",
-    "signal": "traffic_signal", "traffic_light": "traffic_signal", "bus_stand": "bus_stop",
+    "signal": "traffic_signal", "traffic_light": "traffic_signal", "red_light": "traffic_signal",
+    "redlight": "traffic_signal", "lal_batti": "traffic_signal", "bus_stand": "bus_stop",
     "metro": "metro_station", "subway_station": "metro_station", "railway_station": "metro_station",
     "petrol_station": "petrol_pump", "petrol_bunk": "petrol_pump", "gas_station": "petrol_pump",
     "fuel_station": "petrol_pump", "chemist": "pharmacy", "medical": "pharmacy",
@@ -109,7 +110,7 @@ ALIASES = {
     "dental_clinic": "clinic", "diagnostic_shop": "lab", "diagnostic_lab": "lab", "laboratory": "lab",
     "atm_machine": "atm", "thana": "police_station", "dak_ghar": "post_office", "preschool": "school",
     "play_school": "school", "nursery_school": "school", "bazaar": "market", "bazar": "market",
-    "function_hall": "community_hall", "wedding_hall": "community_hall", "choultry": "community_hall",
+    "barat_ghar": "community_hall", "baraat_ghar": "community_hall", "function_hall": "community_hall", "wedding_hall": "community_hall", "choultry": "community_hall",
     "kalyana_mantapa": "community_hall", "kalyana_mandapa": "community_hall",
     "dhaba": "restaurant", "darshini": "restaurant", "mess": "restaurant", "canteen": "restaurant",
     "eatery": "restaurant", "guest_house": "hotel", "chai_shop": "cafe", "tapri": "cafe", "chai_tapri": "cafe",
@@ -168,8 +169,23 @@ def split_name(name: str) -> tuple[str, str | None]:
     return name, None
 
 
+_GATE = re.compile(r"\bgate\s*(no\.?|number|num)?\s*\d*", re.IGNORECASE)
+
+
+def plain(kind: str | None, name: str | None) -> tuple[str | None, str | None]:
+    """The kind if we know it, and the name without the number of a metro gate.
+
+    The map has names for only a few gates, so "Lajpat Nagar metro gate 2" would find gate 2 of another station.
+    """
+    kind = known_kind(kind)
+    if name and (kind == "metro_station" or "metro" in name.lower()):
+        name = " ".join(_GATE.sub(" ", name).split()) or None
+    return kind, name
+
+
 SPELLINGS = {"rd": "road", "st": "saint", "ft": "feet", "foot": "feet", "opp": "opposite",
-             "shri": "sri", "shree": "sri", "sree": "sri"}
+             "shri": "sri", "shree": "sri", "sree": "sri", "def": "defence", "col": "colony", "ex": "extension",
+             "defcol": "defence colony", "gk": "greater kailash"}
 # Applied in order. They merge common ways of writing one Indian sound in English letters.
 SOUNDS = [(re.compile(a), b) for a, b in (
     (r"ph", "f"), (r"([bcdgjkt])h", r"\1"), (r"sh", "s"), (r"ee|ii|ea", "i"), (r"oo|uu|ou", "u"),
@@ -185,8 +201,7 @@ def sound_words(text: str) -> tuple[str, ...]:
     # Vowel signs in Indian scripts are marks (M), which \\w would wrongly split on.
     text = "".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in text)
     words = []
-    for word in text.split():
-        word = SPELLINGS.get(word, word)
+    for word in " ".join(SPELLINGS.get(word, word) for word in text.split()).split():
         number = re.fullmatch(r"(\d+)(st|nd|rd|th)?", word)
         if number:
             word = number[1]
@@ -216,6 +231,11 @@ def _joined(words: tuple[str, ...]) -> list[tuple[str, ...]]:
     ]
 
 
+def _labels(words: tuple[str, ...]) -> frozenset[str]:
+    """The letters and numbers that tell "M Block" from "N Block", and "Gate 2" from "Gate 4"."""
+    return frozenset(w for w in words if len(w) == 1 or w.isdigit())
+
+
 class NameIndex:
     """Finds which of a fixed list of things a heard name could be."""
 
@@ -226,11 +246,11 @@ class NameIndex:
 
     def __init__(self, names: Iterable[Iterable[str]]):
         """names[i] holds every known name of thing i."""
-        self.names = [[words for option in options for words in _joined(sound_words(option)) if words]
+        self.names = [[(words, _labels(said)) for said in map(sound_words, options) for words in _joined(said) if words]
                       for options in names]
         self.holders: dict[str, set[int]] = {}
         for i, options in enumerate(self.names):
-            for word in {w for words in options for w in words}:
+            for word in {w for words, _ in options for w in words}:
                 self.holders.setdefault(word, set()).add(i)
         self.counts = Counter({w: len(h) for w, h in self.holders.items()})
 
@@ -269,13 +289,14 @@ class NameIndex:
         weights = [self._weight(w) for w in words]
         alike = [self._alike(w, self.GOOD_WORD if w in as_heard else self.GOOD_JOINED) for w in words]
         near = {i for matches in alike for w in matches for i in self.holders[w]}
+        ours = _labels(as_heard)
         found = {}
         for i in near:
-            best = max(
+            best = max((
                 sum(weight * max((m.get(w, 0.0) for w in name), default=0.0)
                     for weight, m in zip(weights, alike))
-                for name in self.names[i]
-            ) / sum(weights)
+                for name, theirs in self.names[i] if not (ours - theirs and theirs - ours)
+            ), default=0.0) / sum(weights)
             if best >= self.GOOD_NAME:
                 found[i] = min(best, 1.0)
         return found

@@ -1,7 +1,14 @@
 export type Point = [lat: number, lon: number]
 export type Spot = [lat: number, lon: number, share: number]
 
+export interface Area {
+  key: string
+  name: string
+}
+
 export interface Start {
+  area: string
+  areas: Area[]
   centre: Point
   dots: Point[]
   examples: string[]
@@ -38,20 +45,20 @@ export interface Found {
 
 const OFFLINE = 'Could not reach the server. Check your connection and try again.'
 
-export async function getStart(): Promise<Start> {
-  const response = await fetch('/api/start').catch(() => null)
+export async function getStart(area: string): Promise<Start> {
+  const response = await fetch(`/api/start?${new URLSearchParams({ area })}`).catch(() => null)
   if (!response?.ok) throw new Error(OFFLINE)
   return response.json()
 }
 
-export const locate = (text: string) => post<Found>('/api/locate', { text })
+export const locate = (area: string, text: string) => post<Found>('/api/locate', { area, text })
 
-export const answer = (steps: unknown, replies: Reply[]) =>
-  post<{ stage: Stage; question: Question | null }>('/api/answer', { steps, replies })
+export const answer = (area: string, steps: unknown, replies: Reply[]) =>
+  post<{ stage: Stage; question: Question | null }>('/api/answer', { area, steps, replies })
 
 /** The question read aloud, or null if it cannot be. The text and buttons still work without it. */
-export async function spoken({ kind, name }: Question): Promise<Blob | null> {
-  const response = await send('/api/say', { kind, name })
+export async function spoken(area: string, { kind, name }: Question): Promise<Blob | null> {
+  const response = await send('/api/say', { area, kind, name })
   return response?.ok ? response.blob().catch(() => null) : null
 }
 

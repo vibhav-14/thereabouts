@@ -10,15 +10,18 @@ uv run uvicorn thereabouts.server:app
 Then open http://localhost:8000. While changing the page, run `npm run dev` in `web/` as well and use the
 address it prints. It sends `/api` requests to the server on port 8000.
 
-- `src/thereabouts/server.py`: the server. `GET /api/start` gives the first dots and the examples.
+- `src/thereabouts/server.py`: the server. `GET /api/start` gives the first dots and examples of an area.
   `POST /api/locate` gives the dots, pin and circle after each phrase.
   `POST /api/answer` takes a yes, no or not sure and moves the pin. `POST /api/say` speaks our question.
   `/api/listen` takes live sound from the microphone and sends back the words.
+  Each of them takes the `area`, such as `lajpat-nagar`, and uses Indiranagar without one.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle and pin
 - `src/tiles.ts`: downloads each piece of the street map once and keeps it
 - `src/App.tsx`: the panel
+
+A link can open an area directly: http://localhost:8000/?area=lajpat-nagar
 
 Browsers only allow the microphone on `localhost` or an `https` address.
 

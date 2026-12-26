@@ -23,7 +23,7 @@ function explain(error: unknown) {
   return 'The microphone did not start. You can type the directions instead.'
 }
 
-export function useMic(handlers: Handlers) {
+export function useMic(area: string, handlers: Handlers) {
   const [state, setState] = useState<MicState>('off')
   const latest = useRef(handlers)
   latest.current = handlers
@@ -60,7 +60,7 @@ export function useMic(handlers: Handlers) {
       await context.audioWorklet.addModule('/mic.js')
       if (session.current !== mine) return mine.quiet()     // stopped while the browser was asking
 
-      const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/listen`)
+      const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/listen?${new URLSearchParams({ area })}`)
       mine.socket = socket
       const waiting: ArrayBuffer[] = []       // what is said before the connection opens
       socket.onopen = () => waiting.splice(0).forEach((audio) => socket.send(audio))

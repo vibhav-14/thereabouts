@@ -117,6 +117,7 @@ def _one_stretch(ahead: Move, after: Landmark | None, metres: float | None):
 
 # "cinema hall" and "medical store" are made only of these, so they are not proper names.
 _EVERYDAY = {w for kind in (*KINDS, *ALIASES) for w in kind.split("_")} | {"hall", "ki", "ka", "dukaan"}
+_EVERYDAY -= {"lal"}                            # also a person's name: "Lal Medical"
 
 
 def _tidy(landmark: Landmark | None) -> Landmark | None:
