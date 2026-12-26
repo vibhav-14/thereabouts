@@ -33,6 +33,9 @@ export function App() {
     onLevel: (level) => speak.current?.style.setProperty('--level', String(Math.min(1, level * 2))),
   })
   const talking = mic.state !== 'off'
+  // The question may load after someone starts to answer. The mic must not hear it: it ends in "hai", a yes.
+  const quiet = useRef(false)
+  quiet.current = talking || busy
 
   const load = () => {
     setProblem('')
@@ -59,7 +62,7 @@ export function App() {
       if (!sound || gone) return
       url = URL.createObjectURL(sound)
       voice.current = new Audio(url)
-      voice.current.play().catch(() => {})
+      if (!quiet.current) voice.current.play().catch(() => {})
     })
     return () => {
       gone = true
