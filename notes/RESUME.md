@@ -24,7 +24,25 @@ answer.spots                                # the dots: lat, lon, share
 answer.best                                 # the pin, or None
 ```
 
-The words Sarvam 105B should use for a landmark's kind are the keys of `KINDS` in `landmarks.py`.
+The words Sarvam 105B should use for a landmark's kind are `TOLD` in `landmarks.py`. The engine knows more
+kinds than that (`KINDS`).
+
+## Matching landmarks
+
+- A name with a kind ("Toit", bar) means that place. Other bars get almost nothing. `sharpen` in the server did
+  this before and is gone, because `StreetMap.find` now does it.
+- When we do not know the name, places of the kind still count a little. "Raj Medical" is some pharmacy.
+- Everyday words are never names: "tea stall", "statue", "water tank". Add missing ones to `ALIASES`.
+- The last word of a name can differ from the map: "SBI bank", "Shirdi Saibaba mandir".
+- "BDA Complex" and "Leela Palace" used to match any complex or palace. Our map data has neither. The page says
+  so, unless 105B also gave a kind, such as hotel. Then every hotel counts a little.
+- The map now has flyovers, water tanks, roundabouts and railway crossings. There is no fire station here.
+- 105B is not told about all the kinds (`TOLD`). It writes "water tank" as the name, and we understand that.
+  Sentences are read as well as before: 3 to 5 mistakes in 54 check sentences over three runs, 3 or 4 before.
+
+On 420 made-up routes where people say a name with a kind, the pin is within 50 m in 62%, the same as with
+`sharpen` and against 57% without either (210 of those routes). The gain is in the words, which made-up routes
+do not use.
 
 ## Accuracy
 
@@ -103,7 +121,7 @@ After three questions, names and streets put 49 routes within 50 m that kinds al
 - "Opposite", "beside" and "behind" all count as "near".
 - "Left after the post office" and "start at the post office, then left" can give pins far apart when there
   are several post offices.
-- "CMH Road" is found, but "C M H Road" is not.
+- 105B sometimes calls "chai ki dukaan" or "nai ki dukaan" a grocery shop, and "theka" a bar.
 - Routes ignore one-way streets.
 - The accuracy test has no speech mistakes in it. Step 8 is the honest test.
 

@@ -6,8 +6,8 @@ import json
 import httpx
 import pytest
 
-from thereabouts.landmarks import known_kind
-from thereabouts.parse import EXAMPLES, tidy, to_steps
+from thereabouts.landmarks import KINDS, known_kind
+from thereabouts.parse import EXAMPLES, INSTRUCTIONS, tidy, to_steps
 from thereabouts.parse_check import CASES, MORE, SETS, differences
 from thereabouts.phrases import DISTANCES, DISTANCES_FINAL, FINAL, PRACTICE
 from thereabouts.sarvam import Sarvam
@@ -90,8 +90,12 @@ def test_a_last_straight_move_becomes_the_end():
 
 
 def test_a_kind_the_map_does_not_know_is_kept_as_a_name():
-    steps = tidy(Directions(Landmark("water_tank"), (Move("left", Landmark("flyover", "Big Flyover")),)))
-    assert steps == Directions(Landmark(None, "water tank"), (Move("left", Landmark(None, "Big Flyover")),))
+    steps = tidy(Directions(Landmark("big_tree"), (Move("left", Landmark("fire_station", "Main Fire Station")),)))
+    assert steps == Directions(Landmark(None, "big tree"), (Move("left", Landmark(None, "Main Fire Station")),))
+
+
+def test_105b_chooses_from_the_short_list_only():
+    assert "optician" in INSTRUCTIONS and "water_tank" in KINDS and "water_tank" not in INSTRUCTIONS
 
 
 def test_examples_are_valid_and_kept_apart_from_the_check():

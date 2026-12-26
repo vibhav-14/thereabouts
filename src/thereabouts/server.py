@@ -11,7 +11,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -48,11 +48,11 @@ LOCAL_NAMES = [
     "Chinmaya Mission Hospital", "ESI Hospital", "Shirdi Sai Baba Temple", "Muthyalamma Temple",
     "Raghavendra Swamy Mutt", "Sri Krishna Temple", "Methodist Church", "Miranda Public School",
     "New Horizon Public School", "Cambridge School", "Indiranagar Police Station",
-    "Indiranagar Post Office", "Indiranagar Club", "BDA Complex", "Empire", "Truffles",
+    "Indiranagar Post Office", "Indiranagar Club", "Empire", "Truffles",
     "Glen's Bakehouse", "Third Wave Coffee", "Starbucks", "Cafe Coffee Day", "Domino's",
     "Apollo Pharmacy", "MedPlus", "Wildcraft", "The Humming Tree", "Max Mueller Bhavan",
     "King Burger Cafeteria", "Sabari Cafe", "Shiv Sadan", "Anjappar", "Fatty Bao",
-    "Hole in the Wall Cafe", "Adyar Ananda Bhavan", "Leela Palace", "Sri Udupi Park",
+    "Hole in the Wall Cafe", "Adyar Ananda Bhavan", "Sri Udupi Park",
 ]
 VOICES_KEPT = 200       # spoken questions kept in memory, so that each is paid for once
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
@@ -263,39 +263,13 @@ def _visitor(connection: Request | WebSocket) -> str:
     return connection.client.host if connection.client else ""
 
 
-def sharpen(streets: StreetMap, said: Directions) -> Directions:
-    """Looks up named landmarks by name alone when the map has that name.
-
-    With a kind as well, "Toit, a bar" also gives every other bar some of the score. There can be so many
-    that they drown out the real Toit. The kind only helps to choose between places that share a name.
-    """
-    def by_name(landmark: Landmark | None) -> Landmark | None:
-        if not (landmark and landmark.name and landmark.kind) or not streets.find(Landmark(name=landmark.name)):
-            return landmark
-        find = streets._place_names.find
-        named = find(landmark.name)
-        said = landmark.name.lower().split()
-        full = " ".join([landmark.name, *(w for w in landmark.kind.split("_") if w not in said)])
-        hits = find(full)
-        if hits and all(i in named for i in hits):      # "Indiranagar" and "metro station"
-            return Landmark(name=full)
-        names = {streets.places[i].name for i in named if landmark.kind in streets.places[i].kinds}
-        return Landmark(name=names.pop() if len(names) == 1 else landmark.name)
-
-    return replace(
-        said, start=by_name(said.start),
-        moves=tuple(replace(m, after=by_name(m.after)) for m in said.moves),
-        end=said.end and replace(said.end, near=by_name(said.end.near)))
-
-
 def _first_answer(state, said: Directions) -> tuple[list[dict], dict | None]:
     stages = _stages(state.engine, said)
-    find = sharpen(state.engine.map, said)
-    return stages, _question(state.questions.next(state.engine.locate(find), said)) if stages else None
+    return stages, _question(state.questions.next(state.engine.locate(said), said)) if stages else None
 
 
 def _next_answer(state, said: Directions, replies: tuple[Reply, ...]) -> dict:
-    now = state.questions.narrow(state.engine.locate(sharpen(state.engine.map, said)), replies)
+    now = state.questions.narrow(state.engine.locate(said), replies)
     about = replies[-1].about
     where = "near" if about.kind else "on"
     phrase = f"{where.capitalize() if replies[-1].yes else f'Not {where}'} {describe(about)}"
@@ -309,14 +283,13 @@ def _question(about: Landmark | None) -> dict | None:
 
 def _stages(engine: MapEngine, said: Directions) -> list[dict]:
     """The answer after each phrase, so the page can show the doubt shrinking."""
-    find = sharpen(engine.map, said)
     parts: list[tuple[str, Directions]] = []
     if said.start:
-        parts.append((f"From {describe(said.start)}", Directions(find.start)))
+        parts.append((f"From {describe(said.start)}", Directions(said.start)))
     for i, move in enumerate(said.moves, 1):
-        parts.append((describe_move(move), Directions(find.start, find.moves[:i])))
+        parts.append((describe_move(move), Directions(said.start, said.moves[:i])))
     if said.end and (said.end.near or said.end.metres):
-        parts.append((describe_end(said.end), find))
+        parts.append((describe_end(said.end), said))
     streets = engine.map
     return [_stage(streets, phrase, _known(streets, so_far), engine.locate(so_far)) for phrase, so_far in parts]
 

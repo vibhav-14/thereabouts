@@ -19,7 +19,7 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
-It covers Indiranagar in Bengaluru for now: 1,292 street sections and 2,480 places.
+It covers Indiranagar in Bengaluru for now: 1,292 street sections and 2,511 places.
 
 ## How well it works
 
@@ -27,9 +27,9 @@ We have not tested it on real people's directions yet. These results come from r
 sentences we wrote ourselves, so expect real people to be harder.
 
 - **Finding the place:** on 600 made-up routes, with a fifth of the landmarks missing from the map, the typical
-  (median) error is 37 m. Just searching for the starting landmark gives 255 m.
-- **Asking questions:** on 600 other made-up routes, the pin was within 50 m of the real place in 61% before
-  any question and 69% after up to three. The answers came from a pretend person who is sometimes wrong.
+  (median) error is 37 m. Just searching for the starting landmark gives 243 m.
+- **Asking questions:** on 600 other made-up routes, the pin was within 50 m of the real place in 60% before
+  any question and 71% after up to three. The answers came from a pretend person who is sometimes wrong.
 - **Understanding sentences:** on 42 sentences kept only for checking, the pin landed within 50 m of where the
   correct steps lead for 39, in one run.
 

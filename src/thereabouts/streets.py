@@ -8,13 +8,16 @@ from functools import lru_cache
 from pathlib import Path
 
 from .fetch_map import MAP_FILE, NAMES
-from .landmarks import NameIndex, kinds_of, known_kind
+from .landmarks import NameIndex, kinds_of, known_kind, split_name
 from .steps import Landmark
 
 SPACING = 20            # metres between points, so places in the middle of a long block count too
 BESIDE = 45             # how far along the street a place still counts as "beside" you
 OFF_STREET = 120        # places further than this from any street are left out
-HALF_RIGHT = 0.35       # "Ganesh temple" matched to another temple, or to Ganesh Jewellers
+HALF_RIGHT = 0.35       # "Ganesh temple" matched to another temple, when we know no Ganesh temple
+OTHERS = 0.005          # the same when we do know one, because it could still be a different one
+
+SHORTENED = {"bank", "atm", "hospital", "school", "college"}    # State Bank of India is SBI
 
 Step = tuple[int, int, float]       # came from, now at, metres walked
 
@@ -47,7 +50,7 @@ class StreetMap:
             self._add_place(raw, names)
         self._place_names = NameIndex(names)
         self._street_list = sorted({s for here in self.streets for s in here})
-        self._street_names = NameIndex([s, *_initials(s)] for s in self._street_list)
+        self._street_names = NameIndex([s, *_street_initials(s)] for s in self._street_list)
         self.find = lru_cache(maxsize=2000)(self._find)
         self.walk = lru_cache(maxsize=50000)(self._walk)
 
@@ -111,7 +114,10 @@ class StreetMap:
             return
         place = len(self.places)
         self.places.append(Place(tags.get("name", ""), kinds, x, y))
-        names.append([tags[k] for k in (*NAMES, "brand") if k in tags])
+        called = [tags[k] for k in (*NAMES, "brand") if k in tags]
+        if kinds & SHORTENED:
+            called += [letters for name in called for letters in _initials(name)]
+        names.append(called)
         # Measured from the nearest point, so that a big mall set back from the road still counts.
         self.beside.append({p: math.exp(-((d - nearest) / BESIDE) ** 2)
                             for p, d in close.items() if d - nearest <= BESIDE})
@@ -136,20 +142,32 @@ class StreetMap:
         """Points beside the landmark, scored up to 1. None if the map knows nothing like it."""
         if landmark is None:
             return None
-        kind = known_kind(landmark.kind)
-        places = {i: HALF_RIGHT if landmark.name else 1.0
-                  for i, p in enumerate(self.places) if kind in p.kinds} if kind else {}
+        kind, name = known_kind(landmark.kind), landmark.name
+        if ordinary := known_kind(name):                # "tea stall" is not a proper name
+            kind, name = kind or ordinary, None
+        named = self._place_names.find(name) if name else {}
+        kinds = {kind}
+        if name:                                        # the map may say "temple" where they said "mandir"
+            first, ending = split_name(name)
+            if ending:
+                named = {i: s for i, s in self._place_names.find(first).items()
+                         if ending in self.places[i].kinds} | named
+                kind = kind or ending
+                kinds = {kind, ending}                  # 105B may call an eye hospital an optician
+        streets = {self._street_list[i]: s for i, s in self._street_names.find(name).items()} if name else {}
+        if any(kind in self.places[i].kinds for i in named):
+            # The kind chooses between things that share a name: the metro station called Indiranagar.
+            named = {i: s if kind in self.places[i].kinds else s * OTHERS for i, s in named.items()}
+            streets = {street: s * OTHERS for street, s in streets.items()}
+        rest = 1.0 if not name else OTHERS if named or streets else HALF_RIGHT
+        places = {i: rest for i, p in enumerate(self.places) if kinds & p.kinds}
+        for i, score in named.items():
+            places[i] = max(score, places.get(i, 0.0))
         points: dict[int, float] = {}
-        if landmark.name:
-            for i, score in self._place_names.find(landmark.name).items():
-                right_kind = kind is None or kind in self.places[i].kinds
-                places[i] = score if right_kind else score * HALF_RIGHT
-            streets = {self._street_list[i]: s
-                       for i, s in self._street_names.find(landmark.name).items()}
-            for point, here in enumerate(self.streets):
-                score = max((streets[s] for s in here if s in streets), default=0.0)
-                if score:
-                    points[point] = score
+        for point, here in enumerate(self.streets):
+            score = max((streets[s] for s in here if s in streets), default=0.0)
+            if score:
+                points[point] = score
         for place, score in places.items():
             for point, closeness in self.beside[place].items():
                 points[point] = max(points.get(point, 0.0), score * closeness)
@@ -195,7 +213,14 @@ class StreetMap:
         return tuple(steps)
 
 
-def _initials(street: str) -> list[str]:
+def _initials(name: str) -> list[str]:
+    words = [w for w in name.split() if w.lower() not in ("of", "and", "the")]
+    if len(words) < 3 or not all(w.isascii() and w.isalpha() for w in words):
+        return []
+    return ["".join(w[0] for w in words)]
+
+
+def _street_initials(street: str) -> list[str]:
     """"Chinmaya Mission Hospital Road" is "CMH Road" to everyone who lives there."""
     *words, last = street.split()
     if len(words) >= 2 and all(w.isalpha() for w in words):
