@@ -100,3 +100,11 @@ def test_initials_are_not_used_for_every_shop(streets):
 def test_shop_says_little_in_a_name(streets):
     found = names_found(streets, "biryani shop")
     assert len(found) > 5 and all("bir" in name.lower() for name in found)
+
+
+@pytest.mark.parametrize("landmark, known", [
+    (Landmark("metro_station", "Indiranagar"), True), (Landmark(None, "CMH Road"), True),
+    (Landmark("temple", "Shirdi Sai Baba Temple"), True), (Landmark("bank"), False),
+    (Landmark("bank", "Zyx Qwop"), False), (Landmark(None, "tea stall"), False)])
+def test_names_the_map_has(streets, landmark, known):
+    assert streets.has_name(landmark) is known
