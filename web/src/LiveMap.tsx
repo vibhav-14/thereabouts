@@ -2,17 +2,16 @@ import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl } from 'maplibre-gl
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { useEffect, useRef } from 'react'
 import type { Point, Stage } from './api'
-import { keepPieces, prepare } from './tiles'
+import { addLiveMap, prepare, savedMap } from './tiles'
 
 setWorkerUrl(workerUrl)
 
-const STYLE = 'https://tiles.openfreemap.org/styles/positron'
 const FADE_MS = 550
 const MILESTONE = `<svg width="38" height="48" viewBox="0 0 38 48" aria-hidden="true">
-  <path d="M4 46V19a15 15 0 0 1 30 0v27z" fill="#fff" stroke="#1d1a14" stroke-width="3"/>
+  <path d="M4 46V19a15 15 0 0 1 30 0v27z" fill="#fff" stroke="#151c24" stroke-width="3"/>
   <path d="M5.5 21v-2a13.500 13.500 0 0 1 27 0v2z" fill="#f7c600"/>
-  <path d="M4 21h30" stroke="#1d1a14" stroke-width="3"/>
-  <circle cx="19" cy="33" r="4.500" fill="#1d1a14"/></svg>`
+  <path d="M4 21h30" stroke="#151c24" stroke-width="3"/>
+  <circle cx="19" cy="33" r="4.500" fill="#151c24"/></svg>`
 
 interface Dot {
   lat: number
@@ -28,6 +27,7 @@ interface Props {
   stage: Stage | null
   last: Stage | null // where the view will end up once every phrase has been played
   found: boolean
+  onLiveMap: () => void
 }
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -47,7 +47,7 @@ function around(dots: Point[]) {
   return area
 }
 
-export function LiveMap({ place, dots, stage, last, found }: Props) {
+export function LiveMap({ place, dots, stage, last, found, onLiveMap }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibre>(null)
   const all = useRef(new Map<string, Dot>())
@@ -57,8 +57,7 @@ export function LiveMap({ place, dots, stage, last, found }: Props) {
   useEffect(() => {
     const view = new MapLibre({
       container: box.current!,
-      style: STYLE,
-      transformRequest: keepPieces,
+      style: savedMap(around(dots).getCenter()),
       center: around(dots).getCenter(), // for when the panel leaves no room to fit the dots
       zoom: 14,
       bounds: around(dots), // straight away, so that no other view is downloaded first
@@ -70,12 +69,19 @@ export function LiveMap({ place, dots, stage, last, found }: Props) {
     })
     view.touchZoomRotate.disableRotation()
     map.current = view
+    addLiveMap(view, around(dots).getCenter(), onLiveMap)
 
     // Inside the map's own layers, so that the pin is drawn on top of the dots.
+    const lit = document.createElement('div')
+    lit.className = 'lit'
+    lit.hidden = true
+    view.getCanvasContainer().append(lit)
     const canvas = document.createElement('canvas')
     canvas.className = 'pointer-events-none absolute top-0 left-0'
     view.getCanvasContainer().append(canvas)
     const pen = canvas.getContext('2d')!
+    const colour = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`)
+    const [lamp, bright, signal] = [colour('lamp'), colour('lamp-bright'), colour('signal')]
     let began = 0
     let frame = 0
 
@@ -92,23 +98,24 @@ export function LiveMap({ place, dots, stage, last, found }: Props) {
       pen.setTransform(scale, 0, 0, scale, 0, 0)
       pen.clearRect(0, 0, w, h)
 
+      lit.hidden = !circle.current
       if (circle.current) {
         const { at, radius } = circle.current
         const middle = view.project([at[1], at[0]])
         const edge = view.project([at[1], at[0] + radius / 110540])
+        const reach = Math.abs(middle.y - edge.y)
+        lit.style.width = lit.style.height = `${2 * reach}px`
+        lit.style.transform = `translate(${middle.x - reach}px, ${middle.y - reach}px)`
         pen.beginPath()
-        pen.arc(middle.x, middle.y, Math.abs(middle.y - edge.y), 0, Math.PI * 2)
-        pen.fillStyle = 'rgb(247 198 0 / 0.22)'
-        pen.fill()
+        pen.arc(middle.x, middle.y, reach, 0, Math.PI * 2)
         pen.lineWidth = 2.5
-        pen.strokeStyle = '#1d1a14'
+        pen.strokeStyle = signal
         pen.stroke()
       }
 
       const t = reduced() ? 1 : Math.min(1, (performance.now() - began) / FADE_MS)
       const eased = 1 - (1 - t) ** 3
       const zoom = Math.max(0.8, Math.min(1.7, 2 ** ((view.getZoom() - 14) / 2)))
-      pen.fillStyle = '#1d1a14'
       for (const [key, dot] of all.current) {
         dot.now = dot.from + (dot.to - dot.from) * eased
         if (t === 1 && dot.to === 0) {
@@ -117,9 +124,10 @@ export function LiveMap({ place, dots, stage, last, found }: Props) {
         }
         const p = view.project([dot.lon, dot.lat])
         if (p.x < -9 || p.y < -9 || p.x > w + 9 || p.y > h + 9) continue
-        pen.globalAlpha = 0.15 + 0.75 * dot.now
+        pen.globalAlpha = Math.min(1, dot.now * 2.2)
+        pen.fillStyle = dot.now > 0.6 ? bright : lamp
         pen.beginPath()
-        pen.arc(p.x, p.y, (0.6 + 4.2 * dot.now) * zoom, 0, Math.PI * 2)
+        pen.arc(p.x, p.y, (0.9 + 3.4 * dot.now) * zoom, 0, Math.PI * 2)
         pen.fill()
       }
       pen.globalAlpha = 1
@@ -152,7 +160,7 @@ export function LiveMap({ place, dots, stage, last, found }: Props) {
       const top = stage.spots[0]?.[2] || 1
       for (const [lat, lon, share] of stage.spots) wanted.set(`${lat},${lon}`, [lat, lon, Math.sqrt(share / top)])
     } else {
-      for (const [lat, lon] of dots) wanted.set(`${lat},${lon}`, [lat, lon, 0.4])
+      for (const [lat, lon] of dots) wanted.set(`${lat},${lon}`, [lat, lon, 0.3])
     }
     for (const [key, dot] of all.current) {
       dot.from = dot.now

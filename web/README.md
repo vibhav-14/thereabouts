@@ -18,7 +18,8 @@ address it prints. It sends `/api` requests to the server on port 8000.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle and pin
-- `src/tiles.ts`: downloads each piece of the street map once and keeps it
+- `src/tiles.ts`: the street map. In our areas it uses the copy in `public/map`, and anywhere else it uses OpenFreeMap
+- `save-map.sh`: saves the streets of one area from [Protomaps](https://docs.protomaps.com), inside its box in `src/saved.json`
 - `src/App.tsx`: the panel
 
 A link can open an area directly: http://localhost:8000/?area=lajpat-nagar

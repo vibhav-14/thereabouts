@@ -1,23 +1,32 @@
-/* Look: Indian milestones. Yellow, black and white over a quiet map. */
+/* Look: a city at night. Every place it could be is a light, and the wrong ones go out. */
 @import 'tailwindcss';
 
-@theme {
+@theme static {
   --font-sans: 'Anek Latin Variable', 'Anek Devanagari Variable', system-ui, sans-serif;
-  --color-paper: oklch(99% 0.004 95);
-  --color-field: oklch(96% 0.008 95);
-  --color-line: oklch(86% 0.012 95);
-  --color-ink: oklch(22% 0.015 85);
-  --color-soft: oklch(45% 0.015 85);
+
+  /* The panel */
+  --color-paper: oklch(27% 0.024 250);
+  --color-field: oklch(33% 0.026 250);
+  --color-line: oklch(45% 0.028 250);
+  --color-ink: oklch(95% 0.014 88);
+  --color-soft: oklch(78% 0.018 250);
+  --color-stop: oklch(78% 0.12 28);
   --color-signal: oklch(85% 0.175 92);
-  --color-signal-deep: oklch(79% 0.17 90);
-  --color-stop: oklch(48% 0.17 28);
+  --color-signal-deep: oklch(80% 0.17 90);
+  --color-on-signal: oklch(22% 0.02 80);
+
+  /* The map, and what lies on it */
+  --color-night: oklch(23% 0.022 250);
+  --color-moon: oklch(93% 0.015 88);
+  --color-lamp: oklch(80% 0.12 78);
+  --color-lamp-bright: oklch(93% 0.09 92);
 }
 
 html,
 body {
   height: 100%;
   overflow: clip;
-  background: var(--color-field);
+  background: var(--color-night);
   color: var(--color-ink);
 }
 
@@ -26,9 +35,49 @@ body {
   outline-offset: 2px;
 }
 
-.milestone {
-  filter: drop-shadow(0 3px 4px oklch(22% 0.015 85 / 0.35));
+@utility button {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  white-space: nowrap;
+  &:active {
+    transform: translateY(1px);
+  }
+  &:disabled {
+    cursor: default;
+    background: var(--color-field);
+    color: var(--color-soft);
+  }
 }
+@utility button-main {
+  background: var(--color-signal);
+  color: var(--color-on-signal);
+  &:hover:not(:disabled) {
+    background: var(--color-signal-deep);
+  }
+}
+@utility button-plain {
+  border: 1.5px solid var(--color-ink);
+  &:hover:not(:disabled) {
+    background: var(--color-field);
+  }
+}
+
+/* The streets inside the circle, lit up. */
+.lit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  -webkit-backdrop-filter: brightness(1.75);
+  backdrop-filter: brightness(1.75);
+}
+
 .milestone svg {
   display: block;
   transform-origin: 50% 100%;
@@ -42,9 +91,9 @@ body {
 }
 
 /* Grows with the voice, so people can see that they are being heard. */
-.speaking {
-  box-shadow: 0 0 0 calc(var(--level, 0) * 7px) var(--color-signal);
-  transition: box-shadow 100ms linear;
+.level {
+  transform: scaleX(calc(0.04 + 0.96 * var(--level, 0)));
+  transition: transform 100ms linear;
 }
 
 .arrive {

@@ -4,7 +4,7 @@ Say roughly where a place is, the way people in India give directions, and it fi
 
 > "Metro se seedha aao, medical shop ke baad left, phir temple ke saamne."
 
-Every place you could mean starts as a dot on the map. Each phrase fades the dots that don't fit, until a
+Every place you could mean starts as a small light on the map. Each phrase puts out the ones that don't fit, until a
 pin lands on the likeliest spot. If it is still unsure, it asks a short question aloud, such as "Is there a
 petrol pump near the place?"
 
@@ -134,3 +134,5 @@ directions are sent to Sarvam to be understood.
 
 The map in `data/` is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and is
 available under the Open Database License. Phone numbers, emails and other contact details are removed.
+The street picture in `web/public/map/` is a cutout of the [Protomaps](https://protomaps.com) map, made from the same
+data under the same license. Its Noto Sans fonts are under the SIL Open Font License, included there.
