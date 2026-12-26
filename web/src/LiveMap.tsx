@@ -22,6 +22,7 @@ interface Dot {
 }
 
 interface Props {
+  place: string
   dots: Point[]
   stage: Stage | null
   last: Stage | null // where the view will end up once every phrase has been played
@@ -45,7 +46,7 @@ function around(dots: Point[]) {
   return area
 }
 
-export function LiveMap({ dots, stage, last, found }: Props) {
+export function LiveMap({ place, dots, stage, last, found }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibre>(null)
   const all = useRef(new Map<string, Dot>())
@@ -55,7 +56,9 @@ export function LiveMap({ dots, stage, last, found }: Props) {
   useEffect(() => {
     const view = new MapLibre({
       container: box.current!,
-      style: savedMap(),
+      style: savedMap(around(dots).getCenter()),
+      center: around(dots).getCenter(), // for when the panel leaves no room to fit the dots
+      zoom: 14,
       bounds: around(dots), // straight away, so that no other view is downloaded first
       fitBoundsOptions: { padding: padding() },
       minZoom: 11,
@@ -65,7 +68,7 @@ export function LiveMap({ dots, stage, last, found }: Props) {
     })
     view.touchZoomRotate.disableRotation()
     map.current = view
-    addLiveMap(view)
+    addLiveMap(view, around(dots).getCenter())
 
     // Inside the map's own layers, so that the pin is drawn on top of the dots.
     const canvas = document.createElement('canvas')
@@ -188,7 +191,7 @@ export function LiveMap({ dots, stage, last, found }: Props) {
   }, [stage, found, dots])
 
   return (
-    <div className="absolute inset-0" role="img" aria-label="Map of Indiranagar, Bengaluru, with a dot on every place it could be">
+    <div className="absolute inset-0" role="img" aria-label={`Map of ${place}, with a dot on every place it could be`}>
       <div ref={box} className="h-full w-full" />
     </div>
   )

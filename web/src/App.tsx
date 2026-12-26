@@ -7,8 +7,11 @@ import { useMic } from './useMic'
 const STEP_MS = 1100
 const PAUSE_MS = 700 // "nahi" may still become "nahi pata"
 
+const named = ({ area, areas }: Start) => areas.find(({ key }) => key === area)?.name ?? ''
+
 export function App() {
   const [start, setStart] = useState<Start | null>(null)
+  const [area, setArea] = useState('')
   const [text, setText] = useState('')
   const [stages, setStages] = useState<Stage[]>([])
   const [shown, setShown] = useState(0)
@@ -22,7 +25,7 @@ export function App() {
   const box = useRef<HTMLTextAreaElement>(null)
   const speak = useRef<HTMLButtonElement>(null)
 
-  const mic = useMic({
+  const mic = useMic(area, {
     onText: question ? setHeard : setText,
     onDone: (said) => {
       if (question) return replyAloud(said)
@@ -33,15 +36,32 @@ export function App() {
     onLevel: (level) => speak.current?.style.setProperty('--level', String(Math.min(1, level * 2))),
   })
   const talking = mic.state !== 'off'
+  const ready = start !== null && start.area === area
   // The question may load after someone starts to answer. The mic must not hear it: it ends in "hai", a yes.
   const quiet = useRef(false)
   quiet.current = talking || busy
 
-  const load = () => {
+  function load(area: string) {
     setProblem('')
-    getStart().then(setStart, (error: Error) => setProblem(error.message))
+    setArea(area)
+    getStart(area).then(
+      (next) => {
+        setStart(next)
+        setArea(next.area) // the server picks one if the link has none, or one that we do not cover
+      },
+      (error: Error) => setProblem(error.message),
+    )
   }
-  useEffect(load, [])
+  useEffect(() => load(new URLSearchParams(location.search).get('area') ?? ''), [])
+
+  function moveTo(area: string) {
+    history.replaceState(null, '', `?${new URLSearchParams({ area })}`) // so that the link can be shared
+    setText('')
+    setQuestion(null)
+    setStages([])
+    setShown(0)
+    load(area)
+  }
 
   // Play the phrases back one at a time, so people can see each one shrink the doubt.
   useEffect(() => {
@@ -58,7 +78,7 @@ export function App() {
     if (!found || !question) return
     let url = ''
     let gone = false
-    spoken(question).then((sound) => {
+    spoken(area, question).then((sound) => {
       if (!sound || gone) return
       url = URL.createObjectURL(sound)
       voice.current = new Audio(url)
@@ -96,7 +116,7 @@ export function App() {
     setBusy(true)
     const all = [...replies, { kind: question.kind, name: question.name, yes }]
     try {
-      const next = await answer(steps, all)
+      const next = await answer(area, steps, all)
       setReplies(all)
       if (yes !== null) {
         setStages([...stages, next.stage])
@@ -125,7 +145,7 @@ export function App() {
     setProblem('')
     setBusy(true)
     try {
-      const result = await locate(said)
+      const result = await locate(area, said)
       setStages(result.stages)
       setSteps(result.steps)
       setQuestion(result.question)
@@ -159,7 +179,7 @@ export function App() {
       ref={speak}
       type="button"
       onClick={talk}
-      disabled={busy || !start || mic.state === 'starting' || mic.state === 'finishing'}
+      disabled={busy || !ready || mic.state === 'starting' || mic.state === 'finishing'}
       className={`flex h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-ink text-lg font-bold whitespace-nowrap active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft ${mic.state === 'listening' ? 'speaking bg-ink text-paper' : 'bg-signal hover:bg-signal-deep'}`}
     >
       <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -175,11 +195,41 @@ export function App() {
 
   return (
     <main className="relative h-dvh overflow-clip font-sans">
-      {start && <LiveMap dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} />}
+      {start && <LiveMap place={named(start)} dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} />}
 
       <header className="absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] rounded-t-2xl rounded-b-sm border-2 border-ink bg-signal px-3.5 pt-2 pb-1 md:left-6 md:top-6">
         <h1 className="text-xl leading-none font-bold">Thereabouts</h1>
-        <p className="text-sm font-medium">Indiranagar, Bengaluru</p>
+        <div className="relative">
+          <select
+            aria-label="Area"
+            value={area}
+            onChange={(event) => moveTo(event.target.value)}
+            disabled={!start || busy || talking || (!ready && !problem)}
+            className="block h-8 cursor-pointer appearance-none rounded-sm bg-transparent pr-6 text-base font-medium disabled:cursor-default disabled:opacity-100 md:text-sm"
+          >
+            {start ? (
+              start.areas.map(({ key, name }) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))
+            ) : (
+              <option value={area}>Finding the map…</option>
+            )}
+          </select>
+          <svg
+            width="12"
+            height="8"
+            viewBox="0 0 12 8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-3 right-1"
+          >
+            <path d="M1 1.5l5 5 5-5" />
+          </svg>
+        </div>
       </header>
 
       <section
@@ -203,13 +253,13 @@ export function App() {
               maxLength={400}
               rows={2}
               readOnly={talking}
-              placeholder={talking ? 'Listening…' : 'Toit se left, phir bank ke baad right…'}
+              placeholder={talking ? 'Listening…' : 'Metro se left, phir bank ke baad right…'}
               className="mt-2 block w-full resize-none rounded-md border-2 border-line bg-field px-3 py-2 text-base placeholder:text-soft focus:border-ink focus:outline-none"
             />
             <div className="mt-2 grid grid-cols-2 gap-2">
               {micButton}
               <button
-                disabled={busy || !start || talking}
+                disabled={busy || !ready || talking}
                 className="h-14 cursor-pointer rounded-md border-2 border-ink bg-paper text-lg font-bold whitespace-nowrap hover:bg-field active:translate-y-px disabled:cursor-default disabled:border-line disabled:bg-field disabled:text-soft"
               >
                 {busy ? 'Finding…' : 'Find the place'}
@@ -218,14 +268,14 @@ export function App() {
             {problem && (
               <p role="alert" className="mt-2 font-medium text-stop">
                 {problem}{' '}
-                {!start && (
-                  <button type="button" onClick={load} className="cursor-pointer whitespace-nowrap underline">
+                {!ready && (
+                  <button type="button" onClick={() => load(area)} className="cursor-pointer whitespace-nowrap underline">
                     Try again
                   </button>
                 )}
               </p>
             )}
-            {start && (
+            {ready && (
               <div className="mt-3">
                 <p className="text-sm font-medium text-soft">New to the area? Try one of these</p>
                 <ul className="divide-y divide-line">

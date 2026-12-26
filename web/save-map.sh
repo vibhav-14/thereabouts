@@ -1,15 +1,18 @@
 #!/bin/bash
-# Saves the street map around Indiranagar in public/map, so that the page does not wait for another service.
+# Saves the street map of one area in public/map, so that the page does not wait for another service.
 # Run it only to refresh the copy. It needs the pmtiles tool: https://docs.protomaps.com/pmtiles/cli
-#   web/save-map.sh 20261225     (a day listed on https://maps.protomaps.com/builds)
+#   web/save-map.sh lajpat-nagar 20261225     (a day listed on https://maps.protomaps.com/builds)
+# To add an area, put its box in src/saved.json first: west, south, east, north.
 set -euo pipefail
-day=${1:?Give the day of the Protomaps build, like 20261225}
-area=77.6040,12.9422,77.6776,13.0146     # keep the same as AREA in src/tiles.ts
-out="$(cd "$(dirname "$0")" && pwd)/public/map"
+key=${1:?Give the area, like lajpat-nagar}
+day=${2:?Give the day of the Protomaps build, like 20261225}
+web="$(cd "$(dirname "$0")" && pwd)"
+out="$web/public/map"
+area=$(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))[sys.argv[2]], sep=",")' "$web/src/saved.json" "$key")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-file=${2:-$work/area.pmtiles}
+file=${3:-$work/area.pmtiles}
 [ -f "$file" ] || pmtiles extract "https://build.protomaps.com/$day.pmtiles" "$file" --bbox=$area --maxzoom=15 --download-threads=4
 
 # Which pieces cover the area at each zoom. The page never zooms out further than 11.
@@ -24,10 +27,10 @@ for z in range(11, 16):
         for y in range(row(north), row(south) + 1):
             print(z, x, y)
 EOF
-rm -rf "$out/pieces"
+rm -rf "$out/pieces/$key"
 while read -r z x y; do
-  mkdir -p "$out/pieces/$z/$x"
-  pmtiles tile "$file" "$z" "$x" "$y" </dev/null | gunzip > "$out/pieces/$z/$x/$y.mvt"
+  mkdir -p "$out/pieces/$key/$z/$x"
+  pmtiles tile "$file" "$z" "$x" "$y" </dev/null | gunzip > "$out/pieces/$key/$z/$x/$y.mvt"
 done < "$work/pieces"
 
 for font in Regular Medium Italic; do

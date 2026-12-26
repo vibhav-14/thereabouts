@@ -32,7 +32,6 @@ WORTH_COMPARING = 0.03  # a landmark near less of the score than this cannot hel
 KNOWS_NAME = 0.8
 KNOWS_STREET = 0.9
 LONGEST_NAME = 40       # letters. Anything longer is hard to follow when spoken
-CALLED = {"Chinmaya Mission Hospital Road": "CMH Road"}     # streets that people do not call by the map's name
 # What we ask about: only places that people notice and remember. Asking about every kind, tailors and
 # shoe shops too, put just 1 more route in 100 within 50 m.
 SPOKEN = {
@@ -186,7 +185,7 @@ def _askable(place: Place) -> list[Landmark]:
 
 def _what_people_call(streets: set[str]) -> dict[str, str]:
     """The map's name -> the name to use. The map has both "13th A Main" and "13th A Main Road" for one street."""
-    return {street: CALLED.get(street) or (f"{street} Road" if f"{street} Road" in streets else street)
+    return {street: f"{street} Road" if f"{street} Road" in streets else street
             for street in streets}
 
 

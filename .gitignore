@@ -6,3 +6,6 @@ __pycache__/
 out/
 recordings/
 .graphify/
+# Real people's directions stay on our own computers
+/directions/*
+!/directions/example.txt

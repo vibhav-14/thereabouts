@@ -115,7 +115,7 @@ def test_streets_have_the_names_people_use():
         "roads": [{"name": "13th A Main", "nodes": [1, 2]}, {"name": "13th A Main Road", "nodes": [2, 3]},
                   {"name": "Chinmaya Mission Hospital Road", "nodes": [3, 4]}],
         "places": [],
-    }))
+    }, {"Chinmaya Mission Hospital Road": "CMH Road"}))
     assert questions.ours == {Landmark(name="13th A Main Road"), CMH}
 
 

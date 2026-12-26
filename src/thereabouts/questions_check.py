@@ -13,6 +13,7 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 from statistics import median
 
+from .areas import AREAS, HOME
 from .bench import RouteMaker
 from .engine import MapEngine, Spot
 from .questions import MOST_QUESTIONS, Questions, Reply
@@ -43,9 +44,9 @@ def answer_for(questions: Questions, end: int, about: Landmark, near: float, cha
     return chance.random() >= UNNOTICED if there else chance.random() < NOT_ON_MAP
 
 
-def run(seed: int, routes: int, missing: float) -> list[tuple[list[float], int, int]]:
+def run(seed: int, routes: int, missing: float, area: str = HOME.key) -> list[tuple[list[float], int, int]]:
     """For each route, metres off after 0, 1, 2 and 3 questions, how many were asked, and the final circle."""
-    streets = StreetMap.load()
+    streets = StreetMap.load(AREAS[area])
     engine, questions = MapEngine(streets), Questions(streets)
     maker, chance = RouteMaker(streets, seed, missing), random.Random(seed + 1)
     found = []
@@ -70,11 +71,12 @@ def main() -> None:
     parser.add_argument("--routes", type=int, default=300)
     parser.add_argument("--missing", type=float, default=0.2, help="share of landmarks the map does not have")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--area", choices=AREAS, default=HOME.key)
     args = parser.parse_args()
     workers = 3
     share = [args.routes // workers + (i < args.routes % workers) for i in range(workers)]
     with ProcessPoolExecutor(workers) as pool:
-        jobs = [pool.submit(run, args.seed * 1000 + i, n, args.missing) for i, n in enumerate(share) if n]
+        jobs = [pool.submit(run, args.seed * 1000 + i, n, args.missing, args.area) for i, n in enumerate(share) if n]
         found = [r for job in jobs for r in job.result()]
     asked = [off for off, n, _ in found if n]
     print(f"{len(found)} routes, a question was asked on {len(asked)}, "

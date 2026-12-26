@@ -1,9 +1,11 @@
 import { layers, namedFlavor } from '@protomaps/basemaps'
-import { addProtocol, type LayerSpecification, type Map as MapLibre, type StyleSpecification } from 'maplibre-gl'
+import { addProtocol, type LayerSpecification, type LngLat, type Map as MapLibre, type StyleSpecification } from 'maplibre-gl'
+import boxes from './saved.json'
 
-// The streets around Indiranagar are saved in public/map, so that the page does not wait for another service.
-// web/save-map.sh made them. Further out, the map comes from OpenFreeMap.
-const AREA: [number, number, number, number] = [77.604, 12.9422, 77.6776, 13.0146] // west, south, east, north
+// The streets of each area are saved in public/map, so that the page does not wait for another service.
+// web/save-map.sh made them. Anywhere else, the map comes from OpenFreeMap.
+type Box = [west: number, south: number, east: number, north: number]
+const SAVED = Object.entries(boxes) as [string, Box][]
 const DEEPEST = 15
 const LIVE = 'https://tiles.openfreemap.org/styles/positron'
 
@@ -41,7 +43,8 @@ addProtocol('saved', async ({ url }) => {
   return { data: data.slice(0) } // a copy, because the map takes the original away
 })
 
-const [WEST, SOUTH, EAST, NORTH] = AREA
+const savedAround = (lat: number, lon: number) =>
+  SAVED.find(([, [west, south, east, north]]) => lon >= west && lon <= east && lat >= south && lat <= north)
 
 const column = (lon: number, zoom: number) => Math.floor(((lon + 180) / 360) * 2 ** zoom)
 const row = (lat: number, zoom: number) =>
@@ -49,14 +52,17 @@ const row = (lat: number, zoom: number) =>
 
 /** Starts downloading the map around a place before the view gets there. */
 export function prepare(lat: number, lon: number, metres: number) {
-  const north = metres / 110540
-  const east = north / Math.cos((lat * Math.PI) / 180)
-  const left = column(Math.max(WEST, lon - east), DEEPEST)
-  const right = column(Math.min(EAST, lon + east), DEEPEST)
-  const top = row(Math.min(NORTH, lat + north), DEEPEST)
-  const bottom = row(Math.max(SOUTH, lat - north), DEEPEST)
+  const area = savedAround(lat, lon)
+  if (!area) return
+  const [key, [west, south, east, north]] = area
+  const up = metres / 110540
+  const side = up / Math.cos((lat * Math.PI) / 180)
+  const left = column(Math.max(west, lon - side), DEEPEST)
+  const right = column(Math.min(east, lon + side), DEEPEST)
+  const top = row(Math.min(north, lat + up), DEEPEST)
+  const bottom = row(Math.max(south, lat - up), DEEPEST)
   for (let x = left; x <= right; x++) {
-    for (let y = top; y <= bottom; y++) piece(`${DEEPEST}/${x}/${y}`).catch(() => {})
+    for (let y = top; y <= bottom; y++) piece(`${key}/${DEEPEST}/${x}/${y}`).catch(() => {})
   }
 }
 
@@ -80,30 +86,32 @@ const COLOURS = {
 
 const needsIcons = (layer: LayerSpecification) => layer.type === 'symbol' && layer.layout?.['icon-image'] !== undefined
 
-export function savedMap(): StyleSpecification {
+export function savedMap(centre: LngLat): StyleSpecification {
+  const [key, bounds] = savedAround(centre.lat, centre.lng) ?? ['', [0, 0, 0, 0] as Box] // without one, only the live map shows
   return {
     version: 8,
     glyphs: `${location.origin}/map/fonts/{fontstack}/{range}.pbf`,
-    sources: { saved: { type: 'vector', tiles: ['saved://{z}/{x}/{y}'], bounds: AREA, minzoom: 11, maxzoom: DEEPEST } },
+    sources: { saved: { type: 'vector', tiles: [`saved://${key}/{z}/{x}/{y}`], bounds, minzoom: 11, maxzoom: DEEPEST } },
     layers: layers('saved', COLOURS, { lang: 'en' }).filter((layer) => !needsIcons(layer)),
   }
 }
 
-/** Whether the saved pieces fill the whole view. They reach a little past AREA, more so when zoomed out. */
-function covers(view: MapLibre) {
+/** Whether the saved pieces fill the whole view. They reach a little past the box, more so when zoomed out. */
+function covers(view: MapLibre, [west, south, east, north]: Box) {
   const seen = view.getBounds()
   const zoom = Math.min(DEEPEST, Math.floor(view.getZoom()))
   return (
-    column(seen.getWest(), zoom) >= column(WEST, zoom) && column(seen.getEast(), zoom) <= column(EAST, zoom) &&
-    row(seen.getNorth(), zoom) >= row(NORTH, zoom) && row(seen.getSouth(), zoom) <= row(SOUTH, zoom)
+    column(seen.getWest(), zoom) >= column(west, zoom) && column(seen.getEast(), zoom) <= column(east, zoom) &&
+    row(seen.getNorth(), zoom) >= row(north, zoom) && row(seen.getSouth(), zoom) <= row(south, zoom)
   )
 }
 
 /** Adds the live map under ours the first time someone looks further out. Ours covers it wherever we have streets. */
-export function addLiveMap(view: MapLibre) {
+export function addLiveMap(view: MapLibre, centre: LngLat) {
+  const box = savedAround(centre.lat, centre.lng)?.[1]
   let asked = false
   async function look() {
-    if (asked || covers(view)) return
+    if (asked || (box && covers(view, box))) return
     asked = true
     try {
       const style: StyleSpecification = await (await fetch(LIVE)).json()

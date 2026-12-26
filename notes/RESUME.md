@@ -10,7 +10,8 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 - Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
   combined. See below for how reliable it is.
 - The live map page, voice input and spoken questions are built. See `web/README.md`.
-- Next: the accuracy test on real people's directions.
+- There are two areas, Indiranagar and Lajpat Nagar in Delhi. See "Areas" below.
+- Next: collect directions from real people in both. The accuracy test is ready for them, see below.
 
 ## Using the engine from the web page
 
@@ -18,7 +19,7 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 from thereabouts.engine import MapEngine
 from thereabouts.streets import StreetMap
 
-engine = MapEngine(StreetMap.load())        # once, when the server starts
+engine = MapEngine(StreetMap.load())        # once, when the server starts. load(AREAS["lajpat-nagar"]) for Delhi
 answer = engine.locate(directions)          # again after every phrase, with everything said so far
 answer.spots                                # the dots: lat, lon, share
 answer.best                                 # the pin, or None
@@ -26,6 +27,31 @@ answer.best                                 # the pin, or None
 
 The words Sarvam 105B should use for a landmark's kind are `TOLD` in `landmarks.py`. The engine knows more
 kinds than that (`KINDS`).
+
+## Areas
+
+`areas.py` describes each area: centre, example directions, names for Saaras to listen for, and `known_as` for streets
+and places that people call something else ("Mahatma Gandhi Marg" is the Ring Road). The page, the server and the
+accuracy test pick up a new area by themselves. `bench` and `questions_check` take `--area`.
+
+Lajpat Nagar was added on 26 December. Of the 12 parts of Delhi we looked at, it is one of the best covered, and people
+know its markets. Rajouri Garden and Dwarka have under 350 places each, too few to use. The part around GTB Nagar
+(Hudson Lane, Kamla Nagar) is as good, if we ever need students' directions.
+
+| Made-up routes, 600 each | Typical error | Within 50 m | After questions | Circle held the place |
+|---|---|---|---|---|
+| Indiranagar | 37 m | 60% | 60% to 71% | 91% |
+| Lajpat Nagar | 52 m | 49% | 56% to 60% | 89% |
+
+The first two columns are from `bench` (seed 7) and the others from `questions_check` (seed 77), which uses other routes.
+
+- Questions help less in Delhi because only 13% of its street sections have a name on the map, against 51%. "Is it on
+  this street?" is our most useful question. People there say blocks instead ("C Block"), which we do not ask about.
+- Delhi words we added: red light, lal batti, barat ghar, Def Col, GK, South Ex, LSR. The words are for every area.
+- "Lajpat Nagar metro gate 2" used to find gate 2 of Kailash Colony, so the number of a metro gate is now ignored.
+- A different block letter or number rules a name out: "GK M Block market" is not N Block market.
+- A U-turn is dropped, because the steps only have left, right and straight.
+- Amar Colony market and most colonies are not on the map as landmarks.
 
 ## Matching landmarks
 
@@ -144,6 +170,27 @@ The circle on the page aims to hold the place 80% of the time (`LIKELY` in `serv
 
 `questions_check` prints the first of these. The page no longer gets dots with under 2% of the best dot's score
 (`FAINTEST`), because they were too faint to see but made the map look dusty.
+
+## The accuracy test on real people
+
+`accuracy.py` reads directions and their real spots from text files, and prints a table for the README. `--chart`
+draws the chart. No real directions have been tested yet.
+
+1. Copy `directions/example.txt` to `directions/first.txt` and put the first 10 directions in it. Run it with
+   `--show`, which lists each one, what was understood, and a map link from the real spot to the pin. Use these to
+   fix problems.
+2. Put the rest in `directions/rest.txt`. Do not look at them one by one or tune on them. Near the end, run it
+   once on that file alone, without `--show`. That is the figure to publish.
+
+To combine both people's files, name them all in one command. Git ignores everything in `directions/` except the
+example, so send files to each other some other way.
+
+- Replies from 105B are kept in `out/replies.json`, so only new sentences cost anything. Changing the instructions
+  in `parse.py` asks again for all of them. Delete the file after the hackathon, along with the directions.
+- It compares us with searching for the starting landmark and with searching for the last one. The last one is a
+  fair rival: when someone ends with "Toit ke paas", searching for Toit is hard to beat.
+- The row "after its questions" uses the same pretend person as `questions_check`, five times per direction.
+- It starts from typed text, so mistakes in hearing speech are not measured.
 
 ## Known gaps
 

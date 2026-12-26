@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from statistics import median
 
+from .areas import AREAS, HOME
 from .engine import MapEngine
 from .landmarks import KINDS
 from .steps import Directions, End, Landmark, Move
@@ -98,9 +99,9 @@ class RouteMaker:
         return round(metres * math.exp(self.random.gauss(0, DISTANCE_ERROR)))
 
 
-def errors(seed: int, routes: int, missing: float) -> list[tuple[float, float]]:
+def errors(seed: int, routes: int, missing: float, area: str = HOME.key) -> list[tuple[float, float]]:
     """For each route, metres off for the engine and for only searching the starting landmark."""
-    streets = StreetMap.load()
+    streets = StreetMap.load(AREAS[area])
     engine = MapEngine(streets)
     maker = RouteMaker(streets, seed, missing)
     found = []
@@ -125,12 +126,13 @@ def main() -> None:
     parser.add_argument("--missing", type=float, default=0.2,
                         help="share of landmarks the map does not have")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--area", choices=AREAS, default=HOME.key)
     args = parser.parse_args()
 
     workers = 3
     share = [args.routes // workers + (i < args.routes % workers) for i in range(workers)]
     with ProcessPoolExecutor(workers) as pool:
-        jobs = [pool.submit(errors, args.seed * 1000 + i, n, args.missing)
+        jobs = [pool.submit(errors, args.seed * 1000 + i, n, args.missing, args.area)
                 for i, n in enumerate(share) if n]
         found = [pair for job in jobs for pair in job.result()]
     print(f"{len(found)} routes, {args.missing:.0%} of landmarks missing from the map")

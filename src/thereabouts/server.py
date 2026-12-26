@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -22,6 +23,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .areas import AREAS, HOME, Area
 from .engine import Answer, MapEngine
 from .parse import to_steps
 from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, wording
@@ -33,29 +35,10 @@ PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 LIKELY = 0.8            # the circle holds this much of the score
 FAINTEST = 0.02         # leave out dots with less than this much of the best dot's score: nobody can see them
 SMALLEST_CIRCLE = 40    # metres. The engine treats places closer than this as one
-EXAMPLES = (                # real walks through the saved map
-    "Shirdi Sai Baba Temple se teesra right, phir pharmacy ke baad left, mobile shop ke saamne",
-    "मिरांडा पब्लिक स्कूल से सीधा, कैम्ब्रिज स्कूल के बाद बाएं, फिर शिव सदन के बाद बाएं, सबरी कैफे के पास",
-    "Methodist Church se left, phir Wildcraft ke baad right, King Burger Cafeteria ke paas",
-)
 LONGEST = 45            # seconds of speech
 QUIET = 10              # seconds without any audio before we stop waiting
 PER_VISITOR = 20        # requests a minute. Speaking once takes two
 EVERYONE = 600          # requests an hour, so that strangers cannot use up our credits
-# Names people are likely to say here. Saaras listens out for them, and takes up to 50.
-LOCAL_NAMES = [
-    "Indiranagar Metro Station", "Swami Vivekananda Road", "CMH Road", "100 Feet Road", "80 Feet Road",
-    "12th Main Road", "Indiranagar Double Road", "Jeevan Bhima Nagar", "Halasuru", "Doopanahalli",
-    "Defence Colony", "HAL 2nd Stage", "Thippasandra", "Toit", "Corner House",
-    "Chinmaya Mission Hospital", "ESI Hospital", "Shirdi Sai Baba Temple", "Muthyalamma Temple",
-    "Raghavendra Swamy Mutt", "Sri Krishna Temple", "Methodist Church", "Miranda Public School",
-    "New Horizon Public School", "Cambridge School", "Indiranagar Police Station",
-    "Indiranagar Post Office", "Indiranagar Club", "Empire", "Truffles",
-    "Glen's Bakehouse", "Third Wave Coffee", "Starbucks", "Cafe Coffee Day", "Domino's",
-    "Apollo Pharmacy", "MedPlus", "Wildcraft", "The Humming Tree", "Max Mueller Bhavan",
-    "King Burger Cafeteria", "Sabari Cafe", "Shiv Sadan", "Anjappar", "Fatty Bao",
-    "Hole in the Wall Cafe", "Adyar Ananda Bhavan", "Sri Udupi Park",
-]
 VOICES_KEPT = 200       # spoken questions kept in memory, so that each is paid for once
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
 
@@ -63,7 +46,11 @@ ORDINAL = {1: "First", 2: "Second", 3: "Third"}
 BUSY = "Too many requests just now. Wait a minute and try again."
 
 
-class Said(BaseModel):
+class InArea(BaseModel):
+    area: Literal[*AREAS] = HOME.key
+
+
+class Said(InArea):
     text: str = Field(min_length=3, max_length=400)
 
 
@@ -100,7 +87,11 @@ class OneReply(Mark):
     yes: bool | None
 
 
-class Replies(BaseModel):
+class Aloud(InArea, Mark):
+    pass
+
+
+class Replies(InArea):
     steps: Steps
     replies: list[OneReply] = Field(min_length=1, max_length=MOST_QUESTIONS)
 
@@ -122,10 +113,24 @@ class Limit:
         return True
 
 
+class Guide:
+    """Everything that knows one area."""
+
+    def __init__(self, area: Area):
+        self.area = area
+        self.engine = MapEngine(StreetMap.load(area))
+        self.questions = Questions(self.engine.map)
+
+
+@cache
+def guide(key: str) -> Guide:
+    return Guide(AREAS[key])
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    app.state.engine = MapEngine(StreetMap.load())
-    app.state.questions = Questions(app.state.engine.map)
+    for key in AREAS:
+        guide(key)                  # now, so that nobody waits for it later
     app.state.voice = {}            # landmark -> the question about it, spoken
     app.state.limit = Limit()
     app.state.sarvam = None
@@ -139,14 +144,17 @@ app.add_middleware(GZipMiddleware)      # the page is a quarter of the size, whi
 
 
 @app.get("/api/start")
-def start(request: Request) -> dict:
+def start(area: str = HOME.key) -> dict:
     """Every junction, because before anyone speaks the place could be anywhere."""
-    streets = request.app.state.engine.map
+    here = guide(_area(area))
+    streets = here.engine.map
     return {
+        "area": here.area.key,
+        "areas": [{"key": other.key, "name": other.name} for other in AREAS.values()],
         "centre": streets.centre,
         "dots": [_rounded(*streets.to_lat_lon(*streets.points[p]))
                  for p, links in enumerate(streets.links) if len(links) > 2],
-        "examples": EXAMPLES,
+        "examples": here.area.examples,
     }
 
 
@@ -160,7 +168,7 @@ async def locate(said: Said, request: Request) -> dict:
     except (SarvamError, httpx.HTTPError, ValueError, KeyError) as error:
         print(f"locate failed: {type(error).__name__}")      # never the directions themselves
         raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
-    stages, question = await asyncio.to_thread(_first_answer, state, directions)
+    stages, question = await asyncio.to_thread(_first_answer, guide(said.area), directions)
     if not stages:
         raise HTTPException(422, "No landmark or turn found in that. Start from a place you know, then add the turns.")
     return {"stages": stages, "steps": asdict(directions), "question": question}
@@ -172,19 +180,20 @@ async def answer(body: Replies, request: Request) -> dict:
     state = request.app.state
     if not state.limit.allows(_visitor(request)):
         raise HTTPException(429, BUSY)
+    here = guide(body.area)
     said = Directions.from_dict(body.steps.model_dump())
-    replies = tuple(Reply(_ours(state, r), r.yes) for r in body.replies)
-    return await asyncio.to_thread(_next_answer, state, said, replies)
+    replies = tuple(Reply(_ours(here, r), r.yes) for r in body.replies)
+    return await asyncio.to_thread(_next_answer, here, said, replies)
 
 
 @app.post("/api/say")
-async def say(mark: Mark, request: Request) -> Response:
+async def say(mark: Aloud, request: Request) -> Response:
     """Speaks one of our own questions. It takes a landmark, not a sentence, so nobody can make it say other things.
 
     A POST, because addresses end up in server logs, and a shop or street could show where someone lives.
     """
     state = request.app.state
-    about = _ours(state, mark)
+    about = _ours(guide(mark.area), mark)
     audio = state.voice.get(about)
     if not audio:
         if not state.limit.allows(_visitor(request)):
@@ -208,6 +217,7 @@ async def listen(socket: WebSocket) -> None:
         return
     await socket.accept()
     state = socket.app.state
+    names = AREAS[_area(socket.query_params.get("area"))].listen_for
     heard: dict[int, str] = {}
     if not state.limit.allows(_visitor(socket)):
         await socket.send_json({"problem": BUSY})
@@ -215,7 +225,7 @@ async def listen(socket: WebSocket) -> None:
         return
     try:
         async with asyncio.timeout(LONGEST + 15):
-            async for event in _sarvam(state).transcribe_live(_microphone(socket), keyterms=LOCAL_NAMES):
+            async for event in _sarvam(state).transcribe_live(_microphone(socket), keyterms=names):
                 heard[event.get("utterance_idx", 0)] = event.get("text", "")
                 await socket.send_json({"text": _joined(heard)})
         await socket.send_json({"text": _joined(heard), "done": True})
@@ -254,10 +264,15 @@ def _sarvam(state) -> Sarvam:
     return state.sarvam
 
 
-def _ours(state, mark: Mark) -> Landmark:
+def _area(key: str | None) -> str:
+    """The first area for an old or mistyped link, which is better than an error."""
+    return key if key in AREAS else HOME.key
+
+
+def _ours(here: Guide, mark: Mark) -> Landmark:
     """The landmark, if it is one that we ask about."""
     about = Landmark(mark.kind, mark.name)
-    if about not in state.questions.ours:
+    if about not in here.questions.ours:
         raise HTTPException(422, "That is not one of our questions.")
     return about
 
@@ -266,18 +281,18 @@ def _visitor(connection: Request | WebSocket) -> str:
     return connection.client.host if connection.client else ""
 
 
-def _first_answer(state, said: Directions) -> tuple[list[dict], dict | None]:
-    stages = _stages(state.engine, said)
-    return stages, _question(state.questions.next(state.engine.locate(said), said)) if stages else None
+def _first_answer(here: Guide, said: Directions) -> tuple[list[dict], dict | None]:
+    stages = _stages(here.engine, said)
+    return stages, _question(here.questions.next(here.engine.locate(said), said)) if stages else None
 
 
-def _next_answer(state, said: Directions, replies: tuple[Reply, ...]) -> dict:
-    now = state.questions.narrow(state.engine.locate(said), replies)
+def _next_answer(here: Guide, said: Directions, replies: tuple[Reply, ...]) -> dict:
+    now = here.questions.narrow(here.engine.locate(said), replies)
     about = replies[-1].about
     where = "near" if about.kind else "on"
     phrase = f"{where.capitalize() if replies[-1].yes else f'Not {where}'} {describe(about)}"
-    return {"stage": _stage(state.engine.map, phrase, True, now),
-            "question": _question(state.questions.next(now, said, replies))}
+    return {"stage": _stage(here.engine.map, phrase, True, now),
+            "question": _question(here.questions.next(now, said, replies))}
 
 
 def _question(about: Landmark | None) -> dict | None:

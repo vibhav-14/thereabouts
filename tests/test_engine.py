@@ -137,7 +137,7 @@ def indiranagar():
 
 @pytest.mark.parametrize("place, street", [     # streets taken from each place's own address
     ("Anjappar Chettinad Restaurant", "100 Feet Road"),
-    ("Pizza Hut", "Chinmaya Mission Hospital Road"),
+    ("Pizza Hut", "CMH Road"),
     ("On The Jungle Floor", "12th Main Road"),
     ("Wanley Restaurant", "Sri Krishna Temple Road"),
 ])
@@ -146,9 +146,9 @@ def test_known_places_are_on_the_right_street(indiranagar, place, street):
     assert any(street in indiranagar.streets[point] for i in here for point in indiranagar.beside[i])
 
 
-def test_streets_are_known_by_their_initials(indiranagar):
-    points = indiranagar.find(Landmark(name="CMH Road"))
-    on_it = [p for p in points if "Chinmaya Mission Hospital Road" in indiranagar.streets[p]]
+def test_streets_are_still_known_by_their_full_name(indiranagar):
+    points = indiranagar.find(Landmark(name="Chinmaya Mission Hospital Road"))
+    on_it = [p for p in points if "CMH Road" in indiranagar.streets[p]]
     assert len(on_it) > 50
 
 

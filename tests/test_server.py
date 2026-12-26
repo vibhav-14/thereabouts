@@ -7,6 +7,7 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from thereabouts import server
+from thereabouts.areas import AREAS, HOME
 from thereabouts.engine import MapEngine
 from thereabouts.sarvam import MAX_KEYTERMS, SarvamError
 from thereabouts.steps import Directions, End, Landmark, Move
@@ -38,6 +39,27 @@ def page(monkeypatch):
 def test_start_has_a_dot_on_every_junction(page):
     body = page[0].get("/api/start").json()
     assert len(body["dots"]) > 1000 and len(body["examples"]) == 3
+
+
+@pytest.mark.parametrize("asked, given", [("lajpat-nagar", "lajpat-nagar"), ("", "indiranagar"), ("atlantis", "indiranagar")])
+def test_start_gives_the_area_asked_for(page, asked, given):
+    body = page[0].get("/api/start", params={"area": asked}).json()
+    assert body["area"] == given and body["centre"] == list(AREAS[given].centre)
+    assert body["examples"] == list(AREAS[given].examples)
+    assert [a["key"] for a in body["areas"]] == list(AREAS)
+
+
+def test_directions_and_replies_use_the_chosen_area(page):
+    client, answers = page
+    answers(Directions(Landmark("market", "Defence Colony Market")))
+    here = {"text": "Defence Colony market se...", "area": "lajpat-nagar"}
+    found = client.post("/api/locate", json=here).json()
+    assert found["stages"][0]["known"] and round(found["stages"][0]["best"][0]) == 29      # Delhi, not Bengaluru
+    street = {"kind": None, "name": "Ring Road", "yes": True}
+    reply = {"steps": found["steps"], "replies": [street]}
+    assert client.post("/api/answer", json={**reply, "area": "lajpat-nagar"}).json()["stage"]["phrase"] == "On Ring Road"
+    assert client.post("/api/answer", json=reply).status_code == 422                        # not a street in Indiranagar
+    assert client.post("/api/locate", json={**here, "area": "atlantis"}).status_code == 422
 
 
 def test_each_phrase_gets_its_own_answer(page):
@@ -117,23 +139,26 @@ def fake_speech(monkeypatch, *events, error=None):
     return got
 
 
-def test_speech_is_written_down_as_it_is_heard(page, monkeypatch):
+@pytest.mark.parametrize("link, names", [("", HOME.listen_for), ("?area=lajpat-nagar", AREAS["lajpat-nagar"].listen_for)])
+def test_speech_is_written_down_as_it_is_heard(page, monkeypatch, link, names):
     got = fake_speech(monkeypatch,
                       {"event": "transcript.partial", "utterance_idx": 0, "text": "Toit"},
                       {"event": "transcript.final", "utterance_idx": 0, "text": "Toit se left"},
                       {"event": "transcript.final", "utterance_idx": 1, "text": "phir right"})
-    with page[0].websocket_connect("/api/listen", headers=OURS) as socket:
+    with page[0].websocket_connect(f"/api/listen{link}", headers=OURS) as socket:
         socket.send_bytes(b"\1\2" * 100)
         socket.send_text("stop")
         replies = [socket.receive_json() for _ in range(4)]
     assert [r["text"] for r in replies] == ["Toit", "Toit se left"] + ["Toit se left phir right"] * 2
     assert replies[-1]["done"] and got[1:] == [b"\1\2" * 100]
-    assert got[0] == server.LOCAL_NAMES
+    assert got[0] == list(names)
 
 
-def test_every_name_we_listen_for_is_on_the_map(engine):
-    assert len(server.LOCAL_NAMES) <= MAX_KEYTERMS
-    assert all(engine.map.find(Landmark(name=name)) for name in server.LOCAL_NAMES)
+@pytest.mark.parametrize("key", AREAS)
+def test_every_name_we_listen_for_is_on_the_map(key):
+    names, streets = AREAS[key].listen_for, server.guide(key).engine.map
+    assert len(names) <= MAX_KEYTERMS
+    assert [name for name in names if not streets.find(Landmark(name=name))] == []
 
 
 def test_very_long_speech_is_cut_off(page, monkeypatch):

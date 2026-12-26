@@ -3,12 +3,13 @@
 import json
 import math
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
-from .fetch_map import MAP_FILE, NAMES
-from .landmarks import NameIndex, kinds_of, known_kind, split_name
+from .areas import HOME, Area
+from .fetch_map import NAMES
+from .landmarks import NameIndex, kinds_of, known_kind, plain, split_name
 from .steps import Landmark
 
 SPACING = 20            # metres between points, so places in the middle of a long block count too
@@ -17,6 +18,8 @@ OFF_STREET = 120        # places further than this from any street are left out
 HALF_RIGHT = 0.35       # "Ganesh temple" matched to another temple, when we know no Ganesh temple
 OTHERS = 0.005          # the same when we do know one, because it could still be a different one
 
+# Metro lines, built or planned, and platforms are not landmarks
+TRACKS = {"subway", "stop", "proposed", "construction"}
 SHORTENED = {"bank", "atm", "hospital", "school", "college"}    # State Bank of India is SBI
 
 Step = tuple[int, int, float]       # came from, now at, metres walked
@@ -31,12 +34,14 @@ class Place:
 
 
 class StreetMap:
-    def __init__(self, data: dict):
+    def __init__(self, data: dict, known_as: Mapping[str, str] | None = None):
         self.centre = data["centre"]
         self._east = 111320 * math.cos(math.radians(self.centre[0]))
         self.points: list[tuple[float, float]] = []             # metres east and north of the centre
         self.links: list[set[int]] = []
         self.streets: list[set[str]] = []                       # names of the streets through a point
+        self._known_as = known_as or {}
+        self._other_names: dict[str, set[str]] = defaultdict(set)      # street -> what else it is called
         self._add_streets(data)
         self._grid = defaultdict(list)
         for i, (x, y) in enumerate(self.points):
@@ -50,14 +55,16 @@ class StreetMap:
             self._add_place(raw, names)
         self._place_names = NameIndex(names)
         self._street_list = sorted({s for here in self.streets for s in here})
-        self._street_names = NameIndex([s, *_street_initials(s)] for s in self._street_list)
+        self._street_names = NameIndex(
+            [name for called in (s, *sorted(self._other_names[s])) for name in (called, *_street_initials(called))]
+            for s in self._street_list)
         self.junctions = frozenset(p for p, links in enumerate(self.links) if len(links) > 2)
         self.find = lru_cache(maxsize=2000)(self._find)
         self.walk = lru_cache(maxsize=50000)(self._walk)
 
     @classmethod
-    def load(cls, path: Path = MAP_FILE) -> "StreetMap":
-        return cls(json.loads(path.read_text(encoding="utf-8")))
+    def load(cls, area: Area = HOME) -> "StreetMap":
+        return cls(json.loads(area.file.read_text(encoding="utf-8")), area.known_as)
 
     def to_metres(self, lat: float, lon: float) -> tuple[float, float]:
         return (lon - self.centre[1]) * self._east, (lat - self.centre[0]) * 110540
@@ -79,12 +86,18 @@ class StreetMap:
     def _add_streets(self, data: dict) -> None:
         ids: dict[int, int] = {}
         for road in data["roads"]:
+            # Questions use the name people know. The one on the map is still understood.
+            street = self._known_as.get(road["name"], road["name"])
+            if street:
+                others = {road["name"], *(road.get("alt_name") or "").split(";")}
+                others |= {self._known_as[other] for other in others if other in self._known_as}
+                self._other_names[street] |= {other.strip() for other in others} - {street, ""}
             for node in road["nodes"]:
                 if node not in ids:
                     ids[node] = self._add_point(self.to_metres(*data["nodes"][str(node)]))
             for a, b in zip(road["nodes"], road["nodes"][1:]):
                 if a != b:
-                    self._join(ids[a], ids[b], road["name"])
+                    self._join(ids[a], ids[b], street)
 
     def _join(self, a: int, b: int, street: str | None) -> None:
         if b in self.links[a]:
@@ -106,16 +119,19 @@ class StreetMap:
     def _add_place(self, raw: dict, names: list[list[str]]) -> None:
         tags = raw["tags"]
         kinds = kinds_of(tags)
-        if tags.get("railway") in ("subway", "stop") or not (kinds or "name" in tags):
-            return                                              # tracks and platforms are not landmarks
+        if tags.get("railway") in TRACKS or not (kinds or "name" in tags):
+            return
         x, y = self.to_metres(raw["lat"], raw["lon"])
         close = self._points_near(x, y, OFF_STREET + BESIDE)
         nearest = min(close.values(), default=math.inf)
         if nearest > OFF_STREET:
             return
         place = len(self.places)
-        self.places.append(Place(tags.get("name", ""), kinds, x, y))
+        name = tags.get("name", "")
+        self.places.append(Place(self._known_as.get(name, name), kinds, x, y))
         called = [tags[k] for k in (*NAMES, "brand") if k in tags]
+        if name in self._known_as:
+            called.append(self._known_as[name])
         if kinds & SHORTENED:
             called += [letters for name in called for letters in _initials(name)]
         names.append(called)
@@ -143,7 +159,7 @@ class StreetMap:
         """Points beside the landmark, scored up to 1. None if the map knows nothing like it."""
         if landmark is None:
             return None
-        kind, name = known_kind(landmark.kind), landmark.name
+        kind, name = plain(landmark.kind, landmark.name)
         if ordinary := known_kind(name):                # "tea stall" is not a proper name
             kind, name = kind or ordinary, None
         named = self._place_names.find(name) if name else {}
@@ -176,7 +192,7 @@ class StreetMap:
 
     def has_name(self, landmark: Landmark) -> bool:
         """False for "a bank", and for a name that the map does not have."""
-        name = landmark.name
+        _, name = plain(landmark.kind, landmark.name)
         if not name or known_kind(name):
             return False
         first, ending = split_name(name)
@@ -227,7 +243,9 @@ def _initials(name: str) -> list[str]:
     words = [w for w in name.split() if w.lower() not in ("of", "and", "the")]
     if len(words) < 3 or not all(w.isascii() and w.isalpha() for w in words):
         return []
-    return ["".join(w[0] for w in words)]
+    letters = "".join(w[0] for w in words)
+    # Lady Shri Ram College is LSR
+    return [letters, letters[:-1]] if words[-1].lower() == "college" and len(words) > 3 else [letters]
 
 
 def _street_initials(street: str) -> list[str]:
