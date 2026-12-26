@@ -1,0 +1,15 @@
+# How to write down directions for the accuracy test. These two are made up.
+#
+# Copy this file, call it something like first.txt, and keep it in this folder. Git ignores every other file here,
+# so real directions stay on your computer. Leave out people's names and home addresses all the same.
+#
+# For each one: what the person said, in their own words and any language. On the next line, the real spot.
+# Then an empty line. For the spot, open Google Maps on a computer and right-click the exact place. The first
+# thing in the menu is its coordinates, and clicking them copies them.
+
+Methodist Church se left, phir Wildcraft ke baad right, King Burger Cafeteria ke paas
+12.96687, 77.64161
+
+# A long Google Maps link works too, but not a short one (maps.app.goo.gl).
+मिरांडा पब्लिक स्कूल से सीधा, कैम्ब्रिज स्कूल के बाद बाएं, फिर शिव सदन के बाद बाएं, सबरी कैफे के पास
+https://www.google.com/maps/place/Sabari+Cafe/@12.9690,77.6457,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d12.96905!4d77.64832!16s

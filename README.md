@@ -42,6 +42,14 @@ uv run python -m thereabouts.bench --routes 600 --seed 7
 uv run python -m thereabouts.questions_check --routes 600 --seed 77
 ```
 
+To test it on directions from real people, write them down as in `directions/example.txt` and run this. It needs a
+key, and prints the results table. Add `--chart results.svg` for a chart. Git ignores your own files in
+`directions/`, and we only publish the figures.
+
+```
+uv run python -m thereabouts.accuracy directions/example.txt --show
+```
+
 ## Set up
 
 You need Git and [uv](https://docs.astral.sh/uv/). On Windows, `winget install astral-sh.uv` installs uv.
@@ -97,7 +105,8 @@ directions are sent to Sarvam to be understood.
 - `src/thereabouts/landmarks.py`: matches what people say to kinds and names of places
 - `src/thereabouts/streets.py`: the street network
 - `src/thereabouts/engine.py`: follows and scores the routes that fit
-- `src/thereabouts/bench.py`: the accuracy test
+- `src/thereabouts/bench.py`: measures how close the pin lands on made-up routes
+- `src/thereabouts/accuracy.py`: measures how close it lands on real people's directions (uses credits)
 - `src/thereabouts/questions.py`: picks the question to ask, and moves the pin after the answer
 - `src/thereabouts/questions_check.py`: measures how much the questions help
 - `src/thereabouts/server.py`: the web server
@@ -105,6 +114,7 @@ directions are sent to Sarvam to be understood.
 - `src/thereabouts/fetch_map.py`: downloads a fresh copy of the map
 - `src/thereabouts/check.py`: checks your key
 - `data/indiranagar.json`: the saved map
+- `directions/example.txt`: how to write down directions for the accuracy test
 
 ## Map data
 
