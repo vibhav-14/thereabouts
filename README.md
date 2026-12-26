@@ -4,32 +4,40 @@ Say roughly where a place is, the way people in India give directions, and it fi
 
 > "Metro se seedha aao, medical shop ke baad left, phir temple ke saamne."
 
-Every place you could mean starts as a dot on the map. Each phrase removes the dots that don't fit.
-If more than one is left, it asks a short question aloud, such as "Do you pass a petrol pump?"
+Every place you could mean starts as a dot on the map. Each phrase fades the dots that don't fit, until a
+pin lands on the likeliest spot. If it is still unsure, it asks a short question aloud, such as "Is there a
+petrol pump near the place?"
+
+![The page after typing directions in Hinglish: a pin on the map with a circle around it](docs/page.png)
 
 We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 
-## Status
+## What it does
 
-Working now:
+- **Speak or type** directions in Hindi, English or a mix. The words appear while you talk.
+- **Watch the doubt shrink.** After each phrase, the places that no longer fit fade away.
+- **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
+- **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
-- the environment, tests and Sarvam connection code
-- the map data: 1,292 street sections and 2,480 places around Indiranagar, Bengaluru
-- the map engine, which takes directions as steps and returns the likely places with a score for each
-- the format that the voice side and the map engine share (`src/thereabouts/steps.py`)
+It covers Indiranagar in Bengaluru for now: 1,292 street sections and 2,480 places.
 
-Working, but still being improved: turning Hinglish, Hindi and English sentences into steps with
-Sarvam 105B. On 42 sentences we keep only for checking, the pin landed within 50 m of where the correct
-steps lead for 39 in one run. We wrote those sentences, so expect real people to be harder.
+## How well it works
 
-Still to build: the live map page, voice input and the spoken questions.
+We have not tested it on real people's directions yet. These results come from routes made by a program and
+sentences we wrote ourselves, so expect real people to be harder.
 
-On 600 computer-made routes, with a fifth of the landmarks missing from the map, the engine's typical
-(median) error is 37 m, against 255 m for just searching the starting landmark. Speech is not part of
-this test, so expect real directions to be harder. To run it yourself:
+- **Finding the place:** on 600 made-up routes, with a fifth of the landmarks missing from the map, the typical
+  (median) error is 37 m. Just searching for the starting landmark gives 255 m.
+- **Asking questions:** on 600 other made-up routes, the pin was within 50 m of the real place in 61% before
+  any question and 69% after up to three. The answers came from a pretend person who is sometimes wrong.
+- **Understanding sentences:** on 42 sentences kept only for checking, the pin landed within 50 m of where the
+  correct steps lead for 39, in one run.
+
+The first two need no key, so you can run them yourself:
 
 ```
 uv run python -m thereabouts.bench --routes 600 --seed 7
+uv run python -m thereabouts.questions_check --routes 600 --seed 77
 ```
 
 ## Set up
@@ -51,6 +59,17 @@ misread the directions, your key is fine. That step still makes mistakes.
 uv run python -m thereabouts.check
 ```
 
+## Run it
+
+You also need [Node](https://nodejs.org) 22 or newer, and your Sarvam key in `.env`.
+
+```
+cd web && npm install && npm run build && cd ..
+uv run uvicorn thereabouts.server:app
+```
+
+Then open http://localhost:8000. [web/README.md](web/README.md) has more about the page and the server.
+
 ## How it works
 
 | Part | Uses |
@@ -58,7 +77,13 @@ uv run python -m thereabouts.check
 | Speech to text, with local place names as hints | Saaras v4 |
 | Sentences to steps | Sarvam 105B |
 | Steps to places on the street map | our own engine |
-| Spoken follow-up questions | Bulbul v4 |
+| Choosing the question that helps most | our own code |
+| Asking it aloud | Bulbul v4 |
+
+## Privacy
+
+Directions can describe someone's home, so our server does not store or log them, or any recordings. Speech and
+directions are sent to Sarvam to be understood.
 
 ## Files
 
@@ -71,6 +96,10 @@ uv run python -m thereabouts.check
 - `src/thereabouts/streets.py`: the street network
 - `src/thereabouts/engine.py`: follows and scores the routes that fit
 - `src/thereabouts/bench.py`: the accuracy test
+- `src/thereabouts/questions.py`: picks the question to ask, and moves the pin after the answer
+- `src/thereabouts/questions_check.py`: measures how much the questions help
+- `src/thereabouts/server.py`: the web server
+- `web/`: the page
 - `src/thereabouts/fetch_map.py`: downloads a fresh copy of the map
 - `src/thereabouts/check.py`: checks your key
 - `data/indiranagar.json`: the saved map
