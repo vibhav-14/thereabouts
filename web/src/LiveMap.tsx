@@ -2,6 +2,7 @@ import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl } from 'maplibre-gl
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { useEffect, useRef } from 'react'
 import type { Point, Stage } from './api'
+import { keepPieces, prepare } from './tiles'
 
 setWorkerUrl(workerUrl)
 
@@ -22,9 +23,9 @@ interface Dot {
 }
 
 interface Props {
-  centre: Point
   dots: Point[]
   stage: Stage | null
+  last: Stage | null // where the view will end up once every phrase has been played
   found: boolean
 }
 
@@ -39,7 +40,13 @@ function padding() {
     : { top: 72, right: 28, bottom: (panel?.height ?? 0) + 28, left: 28 }
 }
 
-export function LiveMap({ centre, dots, stage, found }: Props) {
+function around(dots: Point[]) {
+  const area = new LngLatBounds()
+  for (const [lat, lon] of dots) area.extend([lon, lat])
+  return area
+}
+
+export function LiveMap({ dots, stage, last, found }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibre>(null)
   const all = useRef(new Map<string, Dot>())
@@ -50,8 +57,9 @@ export function LiveMap({ centre, dots, stage, found }: Props) {
     const view = new MapLibre({
       container: box.current!,
       style: STYLE,
-      center: [centre[1], centre[0]],
-      zoom: 14,
+      transformRequest: keepPieces,
+      bounds: around(dots), // straight away, so that no other view is downloaded first
+      fitBoundsOptions: { padding: padding() },
       minZoom: 11,
       maxPitch: 0,
       dragRotate: false,
@@ -128,7 +136,11 @@ export function LiveMap({ centre, dots, stage, found }: Props) {
       cancelAnimationFrame(frame)
       view.remove()
     }
-  }, [centre])
+  }, [dots])
+
+  useEffect(() => {
+    if (last?.best && last.radius <= 500) prepare(...last.best, 2 * Math.max(last.radius, 120))
+  }, [last])
 
   useEffect(() => {
     // Fade by score instead of hiding, because a later phrase can bring a dot back.
@@ -153,10 +165,8 @@ export function LiveMap({ centre, dots, stage, found }: Props) {
     if (!view) return
     const animate = !reduced()
     if (!stage) {
-      const area = new LngLatBounds()
-      for (const [lat, lon] of dots) area.extend([lon, lat])
       // Not easeTo: it would keep the padding, and fitBounds below would then add it a second time.
-      view.fitBounds(area, { padding: padding(), animate })
+      view.fitBounds(around(dots), { padding: padding(), animate })
       return
     }
     if (!found || !stage.best) return
@@ -176,7 +186,7 @@ export function LiveMap({ centre, dots, stage, found }: Props) {
     return () => {
       pin.remove()
     }
-  }, [stage, found, dots, centre])
+  }, [stage, found, dots])
 
   return (
     <div className="absolute inset-0" role="img" aria-label="Map of Indiranagar, Bengaluru, with a dot on every place it could be">

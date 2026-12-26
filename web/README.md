@@ -17,6 +17,7 @@ address it prints. It sends `/api` requests to the server on port 8000.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
 - `src/useMic.ts` and `public/mic.js`: the microphone
 - `src/LiveMap.tsx`: the map, dots, circle and pin
+- `src/tiles.ts`: downloads each piece of the street map once and keeps it
 - `src/App.tsx`: the panel
 
 Browsers only allow the microphone on `localhost` or an `https` address.
