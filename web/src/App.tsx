@@ -255,7 +255,7 @@ export function App() {
                   className={`arrive rounded-md border-2 border-ink px-2.5 py-1 leading-snug font-semibold ${i === shown - 1 && !found ? 'bg-signal' : 'bg-paper'}`}
                 >
                   {step.phrase}
-                  {!step.known && <span className="block text-sm font-normal">not on our map, so not used</span>}
+                  {!step.known && <span className="block text-sm font-normal">not on our map</span>}
                 </li>
               ))}
             </ol>

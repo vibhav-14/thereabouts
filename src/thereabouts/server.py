@@ -26,7 +26,7 @@ from .parse import to_steps
 from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, wording
 from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
 from .steps import Directions, End, Landmark, Move
-from .streets import StreetMap
+from .streets import HALF_RIGHT, StreetMap
 
 PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 LIKELY = 0.8            # the circle holds this much of the score
@@ -310,7 +310,10 @@ def _known(streets: StreetMap, so_far: Directions) -> bool:
         newest = so_far.end.near
     else:
         newest = so_far.moves[-1].after if so_far.moves else so_far.start
-    return newest is None or streets.find(newest) is not None
+    if newest is None:
+        return True
+    # A named hotel that we do not have still finds every other hotel, but with a low score.
+    return max((streets.find(newest) or {}).values(), default=0.0) > HALF_RIGHT
 
 
 def circle(streets: StreetMap, answer: Answer) -> int:
