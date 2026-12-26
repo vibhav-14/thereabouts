@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Heard } from './api'
 
 export type MicState = 'off' | 'starting' | 'listening' | 'finishing'
 
 interface Handlers {
   onText: (text: string) => void
+  onHeard: (landmarks: Heard[]) => void
   onDone: (text: string) => void
   onProblem: (message: string) => void
   onLevel: (level: number) => void
@@ -73,7 +75,10 @@ export function useMic(area: string, handlers: Handlers) {
         } else if (reply.done) {
           end()
           latest.current.onDone(reply.text)
-        } else latest.current.onText(reply.text)
+        } else {
+          latest.current.onText(reply.text)
+          if (reply.heard?.length) latest.current.onHeard(reply.heard)
+        }
       }
       socket.onclose = () => {
         if (session.current !== mine) return

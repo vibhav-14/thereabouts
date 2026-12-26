@@ -37,8 +37,21 @@ export interface Reply extends Landmark {
   yes: boolean | null
 }
 
+/** How to walk to the pin. The line is empty when the answer is too unsure to draw one. */
+export interface Way {
+  line: Point[]
+  landmarks: { phrase: number; name: string; at: Point }[]
+}
+
+/** A landmark noticed while someone is still speaking. One without a name is a kind, such as every temple. */
+export interface Heard {
+  name: string | null
+  at: Point[]
+}
+
 export interface Found {
   stages: Stage[]
+  way: Way
   steps: unknown // only handed back to the server with each reply
   question: Question | null
 }
@@ -54,7 +67,7 @@ export async function getStart(area: string): Promise<Start> {
 export const locate = (area: string, text: string) => post<Found>('/api/locate', { area, text })
 
 export const answer = (area: string, steps: unknown, replies: Reply[]) =>
-  post<{ stage: Stage; question: Question | null }>('/api/answer', { area, steps, replies })
+  post<{ stage: Stage; way: Way; question: Question | null }>('/api/answer', { area, steps, replies })
 
 /** The question read aloud, or null if it cannot be. The text and buttons still work without it. */
 export async function spoken(area: string, { kind, name }: Question): Promise<Blob | null> {

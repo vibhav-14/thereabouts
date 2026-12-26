@@ -60,6 +60,7 @@ class StreetMap:
             for s in self._street_list)
         self.junctions = frozenset(p for p, links in enumerate(self.links) if len(links) > 2)
         self.find = lru_cache(maxsize=2000)(self._find)
+        self.matches = lru_cache(maxsize=2000)(self._matches)
         self.walk = lru_cache(maxsize=50000)(self._walk)
 
     @classmethod
@@ -159,6 +160,19 @@ class StreetMap:
         """Points beside the landmark, scored up to 1. None if the map knows nothing like it."""
         if landmark is None:
             return None
+        places, streets = self.matches(landmark)
+        points: dict[int, float] = {}
+        for point, here in enumerate(self.streets):
+            score = max((streets[s] for s in here if s in streets), default=0.0)
+            if score:
+                points[point] = score
+        for place, score in places.items():
+            for point, closeness in self.beside[place].items():
+                points[point] = max(points.get(point, 0.0), score * closeness)
+        return points or None
+
+    def _matches(self, landmark: Landmark) -> tuple[dict[int, float], dict[str, float]]:
+        """The places and the streets that the landmark could be, scored up to 1."""
         kind, name = plain(landmark.kind, landmark.name)
         if ordinary := known_kind(name):                # "tea stall" is not a proper name
             kind, name = kind or ordinary, None
@@ -180,15 +194,7 @@ class StreetMap:
         places = {i: rest for i, p in enumerate(self.places) if kinds & p.kinds}
         for i, score in named.items():
             places[i] = max(score, places.get(i, 0.0))
-        points: dict[int, float] = {}
-        for point, here in enumerate(self.streets):
-            score = max((streets[s] for s in here if s in streets), default=0.0)
-            if score:
-                points[point] = score
-        for place, score in places.items():
-            for point, closeness in self.beside[place].items():
-                points[point] = max(points.get(point, 0.0), score * closeness)
-        return points or None
+        return places, streets
 
     def has_name(self, landmark: Landmark) -> bool:
         """False for "a bank", and for a name that the map does not have."""
@@ -202,6 +208,10 @@ class StreetMap:
     def points_near(self, point: int, radius: float) -> dict[int, float]:
         """Points within a straight-line distance, with that distance."""
         return self._points_near(*self.points[point], radius)
+
+    def nearest(self, lat: float, lon: float) -> int:
+        at = self.to_metres(lat, lon)
+        return min(range(len(self.points)), key=lambda p: math.dist(self.points[p], at))
 
     def bend(self, u: int, v: int, w: int) -> float:
         """Degrees turned when going u, v, w. Right is positive."""

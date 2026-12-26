@@ -14,9 +14,12 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 
 ## What it does
 
-- **Speak or type** directions in Hindi, English or a mix. The words appear while you talk.
+- **Speak or type** directions in Hindi, English or a mix. The words appear while you talk, and the landmarks you
+  name light up on the map straight away.
 - **Watch the doubt shrink.** After each phrase, the places that no longer fit fade away.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
+- **See the way.** When it is sure enough, a line shows the route it understood, past the landmarks you named.
+- **Send it.** One tap opens WhatsApp with your directions and the pin written out. You choose who gets it.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
 It covers two areas so far, each about 3 km across. Switch between them at the top of the page.

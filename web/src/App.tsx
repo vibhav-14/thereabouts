@@ -1,11 +1,15 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { answer, getStart, locate, type Question, type Reply, spoken, type Stage, type Start } from './api'
+import { answer, getStart, type Heard, locate, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
 import { LiveMap } from './LiveMap'
 import { understand } from './reply'
+import { googleMaps, message, whatsApp } from './share'
 import { useMic } from './useMic'
 
 const STEP_MS = 1100
+const BARS = 32
 const PAUSE_MS = 700 // "nahi" may still become "nahi pata"
+
+const NOTHING: Heard[] = []
 
 const CREDITS = [
   ['OpenStreetMap', 'https://www.openstreetmap.org/copyright'],
@@ -22,6 +26,9 @@ export function App() {
   const [text, setText] = useState('')
   const [stages, setStages] = useState<Stage[]>([])
   const [shown, setShown] = useState(0)
+  const [way, setWay] = useState<Way | null>(null)
+  const [noticed, setNoticed] = useState<Heard[]>([]) // landmarks lit up while speaking
+  const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [steps, setSteps] = useState<unknown>(null)
@@ -30,7 +37,8 @@ export function App() {
   const [heard, setHeard] = useState('')
   const voice = useRef<HTMLAudioElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
-  const level = useRef<HTMLDivElement>(null)
+  const bars = useRef<HTMLDivElement>(null)
+  const levels = useRef<number[]>(Array(BARS).fill(0))
   const [live, setLive] = useState(false)
   const [answered, setAnswered] = useState(0) // stages that came from an answer, not from the directions
 
@@ -42,7 +50,13 @@ export function App() {
       else setProblem('Nothing heard. Try again a little closer to the microphone.')
     },
     onProblem: setProblem,
-    onLevel: (now) => level.current?.style.setProperty('--level', String(Math.min(1, now * 2))),
+    onHeard: (landmarks) => {
+      if (!question) setNoticed((before) => [...before, ...landmarks])
+    },
+    onLevel: (now) => {
+      levels.current = [...levels.current.slice(1), Math.min(1, now * 2)]
+      levels.current.forEach((level, i) => (bars.current?.children[i] as HTMLElement)?.style.setProperty('--level', String(level)))
+    },
   })
   const talking = mic.state !== 'off'
   const ready = start !== null && start.area === area
@@ -129,6 +143,7 @@ export function App() {
       setReplies(all)
       if (yes !== null) {
         setStages([...stages, next.stage])
+        setWay(next.way)
         setAnswered(answered + 1)
         setShown(stages.length + 1)
       }
@@ -144,6 +159,8 @@ export function App() {
     voice.current?.pause()
     if (question) setHeard('')
     else setText('')
+    setNoticed([])
+    levels.current.fill(0)
     setProblem('')
     mic.start()
   }
@@ -156,6 +173,7 @@ export function App() {
     try {
       const result = await locate(area, said)
       setStages(result.stages)
+      setWay(result.way)
       setSteps(result.steps)
       setQuestion(result.question)
       setReplies([])
@@ -171,6 +189,7 @@ export function App() {
   function submit(event: FormEvent) {
     event.preventDefault()
     if (talking) return
+    setNoticed([])
     if (text.trim().length >= 3 && !busy) find(text.trim())
     else box.current?.focus()
   }
@@ -188,6 +207,17 @@ export function App() {
   const waiting = busy && stages.length === 0
   const likely = stage?.spots.length ?? 0
   const close = stage !== null && stage.radius <= 150
+  const toSend = stage?.best ? message(text, stage.best, stage.radius, close) : ''
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(toSend)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setProblem('Your browser did not allow copying. Use WhatsApp or Google Maps instead.')
+    }
+  }
 
   const micButton = (label: string) => (
     <button type="button" onClick={talk} disabled={busy || !ready || talking} className="button button-main h-16 w-full text-xl">
@@ -216,8 +246,10 @@ export function App() {
           <p lang="hi" className={`min-h-[2lh] text-2xl leading-tight font-semibold ${said ? '' : 'text-soft'}`}>
             {said || (question ? 'Say haan, nahi or pata nahi' : 'Listening…')}
           </p>
-          <div className="mt-4 h-1 overflow-clip rounded-full bg-field" aria-hidden="true">
-            <div ref={level} className="level h-full origin-left bg-ink" />
+          <div ref={bars} className="mt-4 flex h-8 items-center justify-between" aria-hidden="true">
+            {levels.current.map((_, i) => (
+              <span key={i} className="level h-full w-1 rounded-full bg-ink" />
+            ))}
           </div>
           <button type="button" onClick={() => mic.stop()} disabled={mic.state !== 'listening'} className="button button-main mt-4 h-14 w-full text-lg">
             {waiting || mic.state === 'finishing' ? 'Finding the place…' : mic.state === 'starting' ? 'Starting…' : 'Done'}
@@ -228,7 +260,7 @@ export function App() {
     if (stages.length === 0) {
       return (
         <form onSubmit={submit}>
-          <h2 className="text-2xl leading-tight font-bold text-balance">Explain the way, like you would on a call</h2>
+          <h2 className="text-2xl leading-tight font-bold text-balance">Say the way to your place, then send the pin</h2>
           <div className="mt-4">{micButton('Speak')}</div>
           <div className="mt-3 flex items-end gap-2">
             <textarea
@@ -258,7 +290,10 @@ export function App() {
                   <li key={example}>
                     <button
                       type="button"
-                      onClick={() => find(example)}
+                      onClick={() => {
+                        setNoticed([])
+                        find(example)
+                      }}
                       className="block w-full cursor-pointer truncate py-3 text-left font-medium underline-offset-4 hover:underline"
                     >
                       {example}
@@ -320,7 +355,17 @@ export function App() {
             ? `Most likely within ${stage?.radius} m of the pin.`
             : `Still unsure: most likely within ${stage?.radius} m of the pin. Add another landmark or turn to narrow it down.`}
         </p>
-        <div className="mt-4">{mapsLink('button button-main h-16 w-full text-xl')}</div>
+        {text && stage?.best && (
+          <a href={whatsApp(toSend)} target="_blank" rel="noreferrer" className="button button-main mt-4 h-16 w-full text-xl">
+            Send on WhatsApp
+          </a>
+        )}
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {mapsLink('button button-plain h-12', 'Google Maps')}
+          <button type="button" onClick={copy} className="button button-plain h-12">
+            <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
         <ol aria-label="What we understood" className="mt-4 leading-snug">
           {stages.slice(0, stages.length - answered).map((step, i) => (
             <li key={i} className="inline">
@@ -336,10 +381,10 @@ export function App() {
     )
   }
 
-  const mapsLink = (look: string) =>
+  const mapsLink = (look: string, label = 'Open in Google Maps') =>
     stage?.best && (
-      <a href={`https://www.google.com/maps/search/?api=1&query=${stage.best[0]},${stage.best[1]}`} target="_blank" rel="noreferrer" className={look}>
-        Open in Google Maps
+      <a href={googleMaps(stage.best)} target="_blank" rel="noreferrer" className={look}>
+        {label}
       </a>
     )
   const changeButton = (
@@ -351,7 +396,17 @@ export function App() {
   return (
     <main className="relative h-dvh overflow-clip font-sans">
       {start && (
-        <LiveMap place={named(start)} dots={start.dots} stage={stage} last={stages.at(-1) ?? null} found={found} onLiveMap={() => setLive(true)} />
+        <LiveMap
+          place={named(start)}
+          dots={start.dots}
+          stage={stage}
+          last={stages.at(-1) ?? null}
+          found={found}
+          way={way}
+          shown={shown}
+          noticed={stages.length === 0 && (talking || busy) ? noticed : NOTHING}
+          onLiveMap={() => setLive(true)}
+        />
       )}
 
       <header className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-night px-4 pt-[env(safe-area-inset-top)] text-moon md:right-auto md:left-6 md:w-96 md:px-0">
