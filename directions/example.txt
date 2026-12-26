@@ -3,6 +3,9 @@
 # Copy this file, call it something like first.txt, and keep it in this folder. Git ignores every other file here,
 # so real directions stay on your computer. Leave out people's names and home addresses all the same.
 #
+# They can be from any area we cover: Indiranagar in Bengaluru, or around Lajpat Nagar in Delhi (Defence Colony, Amar
+# Colony, Kailash Colony and Greater Kailash 1 too). One file can mix them, because the real spot tells which it is.
+#
 # For each one: what the person said, in their own words and any language. On the next line, the real spot.
 # Then an empty line. For the spot, open Google Maps on a computer and right-click the exact place. The first
 # thing in the menu is its coordinates, and clicking them copies them.

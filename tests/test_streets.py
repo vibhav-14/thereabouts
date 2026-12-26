@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from thereabouts.areas import AREAS
 from thereabouts.steps import Landmark
 from thereabouts.streets import StreetMap
 
@@ -49,8 +50,8 @@ def test_the_map_has_these_landmarks(streets, kind):
 
 
 @pytest.mark.parametrize("said, name", [
-    (Landmark(name="C M H Road"), "Chinmaya Mission Hospital Road"),
-    (Landmark(name="CMH Road"), "Chinmaya Mission Hospital Road"),
+    (Landmark(name="C M H Road"), "CMH Road"),
+    (Landmark(name="Chinmaya Mission Hospital Road"), "CMH Road"),
 ])
 def test_a_street_by_its_initials(streets, said, name):
     found = streets.find(said)
@@ -108,3 +109,36 @@ def test_shop_says_little_in_a_name(streets):
     (Landmark("bank", "Zyx Qwop"), False), (Landmark(None, "tea stall"), False)])
 def test_names_the_map_has(streets, landmark, known):
     assert streets.has_name(landmark) is known
+
+
+@pytest.fixture(scope="module")
+def delhi():
+    return StreetMap.load(AREAS["lajpat-nagar"])
+
+
+@pytest.mark.parametrize("said, street", [
+    ("Ring Road", "Ring Road"), ("Mahatma Gandhi Marg", "Ring Road"), ("Ring Road", "Lajpat Nagar Flyover"),
+    ("BRT", "BRT Road"), ("LLR Marg", "Lala Lajpat Rai Marg"), ("Alankar Cinema Road", "Feroze Gandhi Road"),
+])
+def test_streets_are_known_by_their_other_names(delhi, said, street):
+    found = delhi.find(Landmark(None, said))
+    assert max(found[p] for p, here in enumerate(delhi.streets) if street in here and p in found) > 0.95
+
+
+def test_the_official_name_of_a_street_is_not_used_in_questions(delhi):
+    assert not any("Mahatma Gandhi Marg" in here for here in delhi.streets)
+
+
+@pytest.mark.parametrize("said, name", [
+    ("LSR college", "Lady Shri Ram College"), ("Def Col market", "Defence Colony Market"),
+    ("defcol market", "Defence Colony Market"), ("GK M Block market", "GK 1 M Block Market"),
+    ("GK 1 N Block market", "GK 1 N Block Market"), ("M Block Market", "GK 1 M Block Market"),
+])
+def test_short_names_in_delhi(delhi, said, name):
+    assert share_near(delhi, Landmark(None, said), name) > 0.5
+
+
+def test_a_gate_of_one_metro_station_is_not_taken_for_another(delhi):
+    there = Landmark("metro_station", "Lajpat Nagar metro gate number 2")
+    assert share_near(delhi, there, "Kailash Colony Metro Station Gate Number 2") < 0.05
+    assert share_near(delhi, there, "Lajpat Nagar (Pink Line)", 250) > 0.4

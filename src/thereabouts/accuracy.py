@@ -4,6 +4,7 @@
     uv run python -m thereabouts.accuracy directions/first.txt directions/rest.txt --chart docs/accuracy.svg
 
 Write each one as in directions/example.txt: what the person said, then the real spot on the next line.
+One file can hold directions from every area we cover. The real spot tells which area each one is in.
 --show lists every direction, worst first. Leave it out for directions you want to keep unseen.
 Each new sentence is one small request to Sarvam. Replies are kept in out/, so running it again is free.
 """
@@ -25,6 +26,7 @@ from statistics import mean, median
 
 import httpx
 
+from .areas import AREAS
 from .engine import Answer, MapEngine
 from .parse import to_steps
 from .questions import Questions, Reply
@@ -113,6 +115,18 @@ def nearest(streets: StreetMap, case: Case) -> tuple[int, float]:
     return point, math.dist(streets.points[point], here)
 
 
+def sort_out(maps: dict[str, StreetMap], cases: list[Case]) -> dict[str, list[Case]]:
+    """The directions in each area. The ones outside every map are left out, and we say so."""
+    found = {key: [] for key in maps}
+    for case in cases:
+        away, key = min((nearest(streets, case)[1], key) for key, streets in maps.items())
+        if away <= OFF_THE_MAP:
+            found[key].append(case)
+        else:
+            print(f"{case.source}: left out, because the spot is outside our maps", file=sys.stderr)
+    return found
+
+
 # Sentences to steps
 
 class Saved:
@@ -177,9 +191,9 @@ def measure(streets: StreetMap, case: Case, said: Directions | None) -> Result:
                   first.best and (first.best.lat, first.best.lon))
 
 
-def measure_all(work: list[tuple[Case, Directions | None]]) -> list[Result]:
-    streets = StreetMap.load()
-    return [measure(streets, case, said) for case, said in work]
+def measure_all(work: list[tuple[str, Case, Directions | None]]) -> list[Result]:
+    maps = {key: StreetMap.load(AREAS[key]) for key in {key for key, *_ in work}}
+    return [measure(maps[key], case, said) for key, case, said in work]
 
 
 # The results
@@ -270,31 +284,32 @@ async def main() -> int:
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):     # so that Hindi can be saved to a file on Windows
         stream.reconfigure(encoding="utf-8")
-    streets = StreetMap.load()
     try:
         cases = list(dict.fromkeys(case for path in args.files for case in read(path)))
     except (ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
-    inside = [case for case in cases if nearest(streets, case)[1] <= OFF_THE_MAP]
-    for case in cases:
-        if case not in inside:
-            print(f"{case.source}: left out, because the spot is outside our map", file=sys.stderr)
+    maps = {key: StreetMap.load(area) for key, area in AREAS.items()}
+    inside = [(key, case) for key, here in sort_out(maps, cases).items() for case in here]
     if not inside:
         print("No directions to measure.", file=sys.stderr)
         return 1
     async with Sarvam.from_env() as sarvam:
-        steps = await all_steps(Saved(sarvam), inside)
-    work = list(zip(inside, steps))
+        steps = await all_steps(Saved(sarvam), [case for _, case in inside])
+    work = [(key, case, said) for (key, case), said in zip(inside, steps)]
     workers = min(3, len(work))
     with ProcessPoolExecutor(workers) as pool:
         parts = list(pool.map(measure_all, [work[i::workers] for i in range(workers)]))
     results = [parts[i % workers][i // workers] for i in range(len(work))]
     if args.show:
-        for (case, said), result in sorted(zip(work, results), key=lambda pair: -pair[1].metres[OURS][0]):
-            print(show(streets, case, said, result))
+        for (key, case, said), result in sorted(zip(work, results), key=lambda pair: -pair[1].metres[OURS][0]):
+            print(show(maps[key], case, said, result))
         print()
     print(table(results))
+    if len(keys := dict.fromkeys(key for key, _ in inside)) > 1:
+        for key in keys:
+            print(f"\n**{AREAS[key].name}**\n")
+            print(table([result for (here, *_), result in zip(work, results) if here == key]))
     if failed := steps.count(None):
         print(f"\n{failed} got no steps from Sarvam and count as not found. Run it again to retry them.")
     if args.chart:

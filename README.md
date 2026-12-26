@@ -19,7 +19,11 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
-It covers Indiranagar in Bengaluru for now: 1,292 street sections and 2,511 places.
+It covers two areas so far, each about 3 km across. Switch between them at the top of the page.
+
+- **Indiranagar, Bengaluru:** 1,292 street sections and 2,511 places
+- **Lajpat Nagar, Delhi**, with Defence Colony, Amar Colony, Kailash Colony and the Greater Kailash 1 markets: 1,921
+  street sections and 1,976 places
 
 ## How well it works
 
@@ -32,18 +36,21 @@ sentences we wrote ourselves, so expect real people to be harder.
   any question and 71% after up to three. The answers came from a pretend person who is sometimes wrong.
 - **Knowing how sure it is:** the circle around the final pin held the real place on 91% of those 600 routes. When
   the page said "It should be here", which was on 56% of them, the circle held the place 92% of the time.
+- **In Delhi:** all of the above is for Indiranagar, where we chose our settings. On the same tests in Lajpat Nagar the
+  typical error is 52 m, against 181 m for the starting landmark. Questions take it from 56% to 60% within 50 m,
+  and the circle held the place on 89%. Few of the lanes there have a name on the map, which makes it harder.
 - **Understanding sentences:** on 42 sentences kept only for checking, the pin landed within 50 m of where the
   correct steps lead for 39, in one run.
 
-The first three need no key, so you can run them yourself:
+All but the last need no key, so you can run them yourself. Add `--area lajpat-nagar` for Delhi:
 
 ```
 uv run python -m thereabouts.bench --routes 600 --seed 7
 uv run python -m thereabouts.questions_check --routes 600 --seed 77
 ```
 
-To test it on directions from real people, write them down as in `directions/example.txt` and run this. It needs a
-key, and prints the results table. Add `--chart results.svg` for a chart. Git ignores your own files in
+To test it on directions from real people, write them down as in `directions/example.txt` and run this. One file can
+mix both areas. It needs a key, and prints the results table. Add `--chart results.svg` for a chart. Git ignores your own files in
 `directions/`, and we only publish the figures.
 
 ```
@@ -80,6 +87,12 @@ uv run uvicorn thereabouts.server:app
 
 Then open http://localhost:8000. [web/README.md](web/README.md) has more about the page and the server.
 
+To cover another area, describe it in `src/thereabouts/areas.py` and download its map. The page will offer it.
+
+```
+uv run python -m thereabouts.fetch_map its-key
+```
+
 ## How it works
 
 | Part | Uses |
@@ -111,9 +124,10 @@ directions are sent to Sarvam to be understood.
 - `src/thereabouts/questions_check.py`: measures how much the questions help
 - `src/thereabouts/server.py`: the web server
 - `web/`: the page
-- `src/thereabouts/fetch_map.py`: downloads a fresh copy of the map
+- `src/thereabouts/areas.py`: the areas we cover, with their example directions and local names
+- `src/thereabouts/fetch_map.py`: downloads a fresh copy of an area's map
 - `src/thereabouts/check.py`: checks your key
-- `data/indiranagar.json`: the saved map
+- `data/`: the saved map of each area
 - `directions/example.txt`: how to write down directions for the accuracy test
 
 ## Map data

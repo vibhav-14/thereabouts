@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from thereabouts.accuracy import (
-    ASKED, LAST, OFF_THE_MAP, OURS, START, WAYS, Case, Result, Saved, all_steps, chart, measure, nearest, read, spot,
-    table,
+    ASKED, LAST, OFF_THE_MAP, OURS, START, WAYS, Case, Result, Saved, all_steps, chart, measure, nearest, read, sort_out,
+    spot, table,
 )
+from thereabouts.areas import AREAS
 from thereabouts.sarvam import SarvamError
 from thereabouts.steps import Directions, End, Landmark, Move
 from thereabouts.streets import StreetMap
@@ -66,6 +67,13 @@ def test_the_example_file_is_on_our_map(streets):
 
 def test_a_spot_with_its_numbers_swapped_is_off_our_map(streets):
     assert nearest(streets, Case("", CAFETERIA.lon, CAFETERIA.lat))[1] > OFF_THE_MAP
+
+
+def test_the_spot_tells_which_area_it_is(streets, capsys):
+    delhi, nowhere = Case("", 28.57331, 77.23046), Case("", 26.91, 75.79, "first.txt line 9")
+    maps = {"indiranagar": streets, "lajpat-nagar": StreetMap.load(AREAS["lajpat-nagar"])}
+    assert sort_out(maps, [delhi, CAFETERIA, nowhere]) == {"indiranagar": [CAFETERIA], "lajpat-nagar": [delhi]}
+    assert "first.txt line 9: left out" in capsys.readouterr().err
 
 
 class Fake105B:

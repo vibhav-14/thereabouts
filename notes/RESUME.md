@@ -10,7 +10,8 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 - Step 5 (sentences to steps) works, in `parse.py`. Two versions were built at the same time and
   combined. See below for how reliable it is.
 - The live map page, voice input and spoken questions are built. See `web/README.md`.
-- Next: collect directions from real people. The accuracy test is ready for them, see below.
+- There are two areas, Indiranagar and Lajpat Nagar in Delhi. See "Areas" below.
+- Next: collect directions from real people in both. The accuracy test is ready for them, see below.
 
 ## Using the engine from the web page
 
@@ -18,7 +19,7 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
 from thereabouts.engine import MapEngine
 from thereabouts.streets import StreetMap
 
-engine = MapEngine(StreetMap.load())        # once, when the server starts
+engine = MapEngine(StreetMap.load())        # once, when the server starts. load(AREAS["lajpat-nagar"]) for Delhi
 answer = engine.locate(directions)          # again after every phrase, with everything said so far
 answer.spots                                # the dots: lat, lon, share
 answer.best                                 # the pin, or None
@@ -26,6 +27,31 @@ answer.best                                 # the pin, or None
 
 The words Sarvam 105B should use for a landmark's kind are `TOLD` in `landmarks.py`. The engine knows more
 kinds than that (`KINDS`).
+
+## Areas
+
+`areas.py` describes each area: centre, example directions, names for Saaras to listen for, and `known_as` for streets
+and places that people call something else ("Mahatma Gandhi Marg" is the Ring Road). The page, the server and the
+accuracy test pick up a new area by themselves. `bench` and `questions_check` take `--area`.
+
+Lajpat Nagar was added on 26 December. Of the 12 parts of Delhi we looked at, it is one of the best covered, and people
+know its markets. Rajouri Garden and Dwarka have under 350 places each, too few to use. The part around GTB Nagar
+(Hudson Lane, Kamla Nagar) is as good, if we ever need students' directions.
+
+| Made-up routes, 600 each | Typical error | Within 50 m | After questions | Circle held the place |
+|---|---|---|---|---|
+| Indiranagar | 37 m | 60% | 60% to 71% | 91% |
+| Lajpat Nagar | 52 m | 49% | 56% to 60% | 89% |
+
+The first two columns are from `bench` (seed 7) and the others from `questions_check` (seed 77), which uses other routes.
+
+- Questions help less in Delhi because only 13% of its street sections have a name on the map, against 51%. "Is it on
+  this street?" is our most useful question. People there say blocks instead ("C Block"), which we do not ask about.
+- Delhi words we added: red light, lal batti, barat ghar, Def Col, GK, South Ex, LSR. The words are for every area.
+- "Lajpat Nagar metro gate 2" used to find gate 2 of Kailash Colony, so the number of a metro gate is now ignored.
+- A different block letter or number rules a name out: "GK M Block market" is not N Block market.
+- A U-turn is dropped, because the steps only have left, right and straight.
+- Amar Colony market and most colonies are not on the map as landmarks.
 
 ## Matching landmarks
 
