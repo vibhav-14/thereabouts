@@ -1,15 +1,28 @@
 import pytest
 
-from thereabouts.landmarks import NameIndex, kinds_of, known_kind
+from thereabouts.landmarks import NameIndex, kinds_of, known_kind, split_name
 
 
 @pytest.mark.parametrize("said, kind", [
     ("medical shop", "pharmacy"), ("Petrol Bunk", "petrol_pump"), ("mandir", "temple"),
     ("signal", "traffic_signal"), ("temples", "temple"), ("kirana store", "grocery_shop"),
     ("metro_station", "metro_station"), ("spaceship", None), (None, None),
+    ("dawai ki dukaan", "pharmacy"), ("chai shop", "cafe"), ("tea stall", "cafe"), ("chai ki tapri", "cafe"),
+    ("optical shop", "optician"), ("chashme ki dukaan", "optician"), ("cake shop", "bakery"),
+    ("bridge", "flyover"), ("paani ki tanki", "water_tank"), ("circle", "roundabout"),
+    ("railway phatak", "railway_crossing"), ("xerox shop", "copy_shop"), ("dry cleaners", "laundry"),
+    ("puncture shop", "garage"), ("statue", "statue"),
 ])
 def test_everyday_words_become_map_kinds(said, kind):
     assert known_kind(said) == kind
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("SBI bank", ("SBI", "bank")), ("Raj medical shop", ("Raj", "pharmacy")), ("Toit", ("Toit", None)),
+    ("Temple", ("Temple", None)), ("Krishna Temple Road", ("Krishna Temple Road", None)),
+])
+def test_the_kind_at_the_end_of_a_name(name, parts):
+    assert split_name(name) == parts
 
 
 def test_kinds_come_from_map_tags():
@@ -23,6 +36,9 @@ def test_kinds_come_from_map_tags():
     ("Indira Nagar", "Indiranagar"),
     ("Indiranagar", "Indira Nagar"),
     ("80 ft road", "80 Feet Road"),
+    ("C M H Road", "CMH Road"),
+    ("H.D.F.C. Bank", "HDFC Bank"),
+    ("H. D. F. C. Bank", "HDFC Bank"),
     ("ಇಂದಿರಾನಗರ", "ಇಂದಿರಾನಗರ"),
 ])
 def test_same_name_spelled_differently(heard, name):
@@ -32,6 +48,9 @@ def test_same_name_spelled_differently(heard, name):
 @pytest.mark.parametrize("heard, name", [
     ("12th Main Road", "13th Main Road"),
     ("Apollo Pharmacy", "Medplus Pharmacy"),
+    ("BDA Complex", "Ashwini Complex"),
+    ("Raj Medical", "Ramdev Medical"),
+    ("KFC", "KC Das"),
 ])
 def test_different_places_are_kept_apart(heard, name):
     assert NameIndex([[name], ["Apollo Clinic"], ["City Pharmacy"], ["1st Cross"]]).find(heard).get(0) is None

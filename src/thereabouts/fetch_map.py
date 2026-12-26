@@ -23,22 +23,24 @@ NAMES = ("name", "name:en", "name:hi", "name:kn", "alt_name")
 # People use these as landmarks even when the map has no name for them.
 UNNAMED = ("place_of_worship", "fuel", "pharmacy", "hospital", "clinic", "school", "bank", "atm",
            "police", "post_office", "park", "playground", "marketplace", "subway_entrance",
-           "bus_stop", "traffic_signals")
+           "bus_stop", "traffic_signals", "water_tower", "level_crossing", "mini_roundabout")
+# A street with one of these is also a landmark: "flyover ke baad", "circle se left".
+STREET_LANDMARKS = ("bridge", "junction")
 # Everything else is dropped, including the phone numbers and emails some places carry.
-KEEP = (*NAMES, *KINDS, "highway", "religion", "brand")
+KEEP = (*NAMES, *KINDS, "highway", "man_made", "religion", "brand")
 
 _AREA = f"around:{RADIUS_M},{CENTRE[0]},{CENTRE[1]}"
 QUERY = f"""[out:json][timeout:60];
 (way({_AREA})[highway~'^({"|".join(ROADS)})(_link)?$'];
  nwr({_AREA})[name][~'^({"|".join(KINDS)})$'~'.'];
- nwr({_AREA})[~'^({"|".join((*KINDS, "highway"))})$'~'^({"|".join(UNNAMED)})$'];);
+ nwr({_AREA})[~'^({"|".join((*KINDS, "highway", "man_made"))})$'~'^({"|".join(UNNAMED)})$'];);
 out body center;>;out skel qt;"""
 
 
 def _is_place(tags: dict) -> bool:
     if "name" in tags and any(k in tags for k in KINDS):
         return True
-    return any(tags.get(k) in UNNAMED for k in (*KINDS, "highway"))
+    return any(tags.get(k) in UNNAMED for k in (*KINDS, "highway", "man_made"))
 
 
 def trim(raw: dict) -> dict:
@@ -49,6 +51,10 @@ def trim(raw: dict) -> dict:
         if element["type"] == "way" and tags.get("highway", "").removesuffix("_link") in ROADS:
             roads.append({"id": element["id"], "kind": tags["highway"], "name": tags.get("name"),
                           "oneway": tags.get("oneway"), "nodes": element["nodes"]})
+            # Without the name, which belongs to the whole street
+            if about := {k: tags[k] for k in STREET_LANDMARKS if k in tags}:
+                places.append({"id": f"way/{element['id']}", "lat": element["center"]["lat"],
+                               "lon": element["center"]["lon"], "tags": about})
         elif _is_place(tags):
             at = element.get("center", element)
             if "lat" in at:

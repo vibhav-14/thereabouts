@@ -3,7 +3,7 @@
 import json
 import math
 
-from thereabouts.fetch_map import CENTRE, KEEP, MAP_FILE, RADIUS_M, trim
+from thereabouts.fetch_map import CENTRE, KEEP, MAP_FILE, RADIUS_M, STREET_LANDMARKS, trim
 
 MAP = json.loads(MAP_FILE.read_text(encoding="utf-8"))
 
@@ -35,10 +35,19 @@ def test_known_place_is_there():
     assert any("raghavendra hotel" in p["tags"].get("name", "").lower() for p in MAP["places"])
 
 
+def test_a_flyover_is_both_a_street_and_a_landmark():
+    data = trim({"osm3s": {"timestamp_osm_base": "2026-12-25"}, "elements": [
+        {"type": "way", "id": 5, "nodes": [1, 2], "center": {"lat": 12.9, "lon": 77.6},
+         "tags": {"highway": "primary", "name": "Old Madras Road", "bridge": "yes"}},
+        {"type": "node", "id": 1, "lat": 12.9, "lon": 77.6}, {"type": "node", "id": 2, "lat": 12.91, "lon": 77.6}]})
+    assert data["roads"][0]["name"] == "Old Madras Road"
+    assert data["places"] == [{"id": "way/5", "lat": 12.9, "lon": 77.6, "tags": {"bridge": "yes"}}]
+
+
 def test_contact_details_are_dropped():
     raw = {"osm3s": {"timestamp_osm_base": "2026-12-25"}, "elements": [
         {"type": "node", "id": 1, "lat": 12.9, "lon": 77.6, "tags": {
             "name": "Shop", "shop": "tailor", "phone": "000", "email": "a@example.com",
             "contact:whatsapp": "000"}}]}
     assert trim(raw)["places"][0]["tags"] == {"name": "Shop", "shop": "tailor"}
-    assert all(set(p["tags"]) <= set(KEEP) for p in MAP["places"])
+    assert all(set(p["tags"]) <= {*KEEP, *STREET_LANDMARKS} for p in MAP["places"])

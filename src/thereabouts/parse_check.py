@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import httpx
 
-from .landmarks import sound_words
+from .landmarks import known_kind, sound_words
 from .parse import to_steps
 from .phrases import DISTANCES, DISTANCES_FINAL, FINAL, PRACTICE
 from .sarvam import Sarvam, SarvamError
@@ -123,6 +123,8 @@ GAP = 1.05          # seconds between requests. Sarvam allows 60 a minute
 def _plain(landmark: Landmark | None):
     if landmark is None:
         return None
+    if ordinary := known_kind(landmark.name):       # named "optical shop" or of kind optician, the map finds the same
+        landmark = Landmark(landmark.kind or ordinary)
     # "Ganesh" and "Ganesh temple" are the same name for a temple.
     generic = set(sound_words((landmark.kind or "").replace("_", " ")))
     return landmark.kind, tuple(w for w in sound_words(landmark.name or "") if w not in generic)

@@ -3,7 +3,7 @@
 import json
 from dataclasses import replace
 
-from .landmarks import ALIASES, KINDS, known_kind
+from .landmarks import ALIASES, KINDS, TOLD, known_kind
 from .sarvam import Sarvam
 from .steps import SCHEMA, Directions, End, Landmark, Move
 
@@ -68,7 +68,7 @@ end: where the place is compared with the last landmark or turn, or null if they
 - A distance said before the last turn stays with that turn, even when a landmark comes after it.
 
 A landmark has a kind and a name.
-- kind: one of these words, or null if none of them is what the speaker meant: {", ".join(KINDS)}.
+- kind: one of these words, or null if none of them is what the speaker meant: {", ".join(TOLD)}.
 - name: a proper name, such as "Raj Medical", always in English letters. null when the speaker used ordinary words in any language, such as "mandir", "medical shop" or "sabzi ki dukaan".
 - If no kind fits, kind is null and name is the ordinary words in English, such as "big tree". Never pick a kind that is only similar.
 - If they only said a proper name, do not guess its kind. Roads have no kind."""

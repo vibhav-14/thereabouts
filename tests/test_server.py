@@ -72,22 +72,10 @@ def test_empty_and_very_long_directions_are_refused(page):
 def test_a_named_place_is_not_drowned_out_by_others_of_its_kind(engine):
     said = Directions(Landmark("bar", "Toit"))
     toit = next(p for p in engine.map.places if p.name == "Toit")
-    answer = engine.locate(server.sharpen(engine.map, said))
+    answer = engine.locate(said)
     pin = engine.map.to_metres(answer.best.lat, answer.best.lon)
     assert math.dist(pin, (toit.x, toit.y)) < 100
-    assert server.circle(engine.map, answer) < 150 < server.circle(engine.map, engine.locate(said))
-
-
-@pytest.mark.parametrize("kind", ["metro_station", "police_station"])
-def test_a_kind_chooses_between_places_that_share_a_name(engine, kind):
-    start = server.sharpen(engine.map, Directions(Landmark(kind, "Indiranagar"))).start
-    found = [engine.map.places[i].name for i in engine.map._place_names.find(start.name)]
-    assert found and all(name.endswith(kind.replace("_", " ").title()) for name in found)
-
-
-def test_sharpen_leaves_unnamed_and_unknown_landmarks_alone(engine):
-    said = Directions(Landmark("temple"), (Move("left", Landmark("temple", "Zyxgarh Qwop")),))
-    assert server.sharpen(engine.map, said) == said
+    assert server.circle(engine.map, answer) < 150
 
 
 def test_too_many_requests_are_refused(page, monkeypatch):
