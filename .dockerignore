@@ -1,0 +1,10 @@
+# Leave everything out, then name what the app needs. The key, recordings and real directions can never slip in.
+*
+!pyproject.toml
+!uv.lock
+!src
+!data
+!web
+web/node_modules
+web/dist
+**/__pycache__

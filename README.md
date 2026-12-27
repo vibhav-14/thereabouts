@@ -96,6 +96,22 @@ To cover another area, describe it in `src/thereabouts/areas.py` and download it
 uv run python -m thereabouts.fetch_map its-key
 ```
 
+## Put it online
+
+The `Dockerfile` holds the whole app: page, server and maps. We host it on [Railway](https://railway.com), which reads
+the rest of its settings from `railway.json`.
+
+1. Choose New Project, then Deploy from GitHub repo, and pick this repository.
+2. Under Variables, add `SARVAM_API_KEY`. The key stays there and never goes into Git.
+3. Under Settings, Networking, choose Generate Domain. That is the public link.
+
+After that, everything merged into `main` goes online by itself.
+
+The server stops calling Sarvam once it has spent about 100 credits in a day, so that strangers cannot use them all up.
+Set `CREDITS_A_DAY` to change that. A restart sets the count back to zero. Each visitor also gets 20 requests a minute.
+On a host other than Railway, change `_visitor` in `server.py` to read the header that holds the visitor's address.
+Otherwise everyone shares one limit.
+
 ## How it works
 
 | Part | Uses |

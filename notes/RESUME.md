@@ -1,6 +1,6 @@
 # Where things stand
 
-Updated 26 December 2026.
+Updated 27 December 2026.
 
 Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice and web page.
 
@@ -11,7 +11,8 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
   combined. See below for how reliable it is.
 - The live map page, voice input and spoken questions are built. See `web/README.md`.
 - There are two areas, Indiranagar and Lajpat Nagar in Delhi. See "Areas" below.
-- Next: collect directions from real people in both. The accuracy test is ready for them, see below.
+- The app is ready to go online, see "Public link" below. Someone has to sign in to Railway and add the key.
+- Next: directions from real people in both areas, which architjagadeb collects. The accuracy test is ready for them.
 
 ## Using the engine from the web page
 
@@ -27,6 +28,21 @@ answer.best                                 # the pin, or None
 
 The words Sarvam 105B should use for a landmark's kind are `TOLD` in `landmarks.py`. The engine knows more
 kinds than that (`KINDS`).
+
+## Public link
+
+The steps are in the README. Railway was the best free host on 27 December: no card, a whole processor, always awake
+during its 30-day trial, and servers in Singapore. Render and Koyeb give a tenth of a processor, which would make an
+answer take about 6 seconds. Hugging Face now wants a paid plan for apps like this.
+
+- The server needs about 190 MB of memory. Limited to one processor on our own computer, 15 replies at the same moment
+  took under 4 seconds.
+- One try costs about 0.3 credits: mostly the speech, then the spoken questions. Reading a sentence costs 0.02.
+- `Sarvam` counts what every call costs and stops at `CREDITS_A_DAY`. New calls to Sarvam that go through `_post` are
+  counted by themselves, if their text is in `text` or `input`, or they report `usage`.
+- After the trial, the free plan sleeps when nobody visits and may not allow choosing Singapore. If a deployment fails
+  then, take `multiRegionConfig` out of `railway.json`.
+- The container itself has not been built on our computers. Its steps were run one by one in a clean folder.
 
 ## Areas
 

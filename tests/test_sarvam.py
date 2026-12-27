@@ -9,7 +9,7 @@ import httpx
 import pytest
 import websockets
 
-from thereabouts.sarvam import Sarvam, SarvamError
+from thereabouts.sarvam import Sarvam, SarvamError, SpentToday
 from thereabouts.steps import SCHEMA
 
 
@@ -67,7 +67,51 @@ def test_bad_key_fails_at_once_without_leaking_it():
     assert len(calls) == 1 and "test-key" not in str(error.value)
 
 
-def run_against_fake_stt(server_events, audio, keyterms=()):
+def test_each_call_adds_what_it_costs():
+    def handler(request):
+        if request.url.path == "/text-to-speech":
+            return httpx.Response(200, json={"audios": [""]})
+        reply = chat_reply("{}").json()
+        return httpx.Response(200, json={**reply, "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})
+
+    async def both(sarvam):
+        await sarvam.speak("x" * 50, "hi-IN")
+        await sarvam.ask_json("", "x", "d", SCHEMA)
+
+    sarvam = client(handler)
+    asyncio.run(both(sarvam))
+    assert sarvam.spent == pytest.approx(0.1 + 0.0125)
+
+
+def test_nothing_is_sent_after_the_limit_until_the_next_day(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"audios": [""]})
+
+    def at(utc):
+        monkeypatch.setattr("thereabouts.sarvam.time.time", lambda: utc)
+
+    async def scenario():
+        sarvam = client(handler)
+        sarvam.a_day = 0.1
+        at(18 * 3600)                           # 11:30 at night in India
+        await sarvam.speak("x" * 50, "hi-IN")   # costs 0.1
+        with pytest.raises(SpentToday):
+            await sarvam.speak("x", "hi-IN")
+        with pytest.raises(SpentToday):
+            async for _ in sarvam.transcribe_live(None):
+                pass
+        assert len(calls) == 1
+        at(18.75 * 3600)                        # 15 minutes past midnight
+        await sarvam.speak("x", "hi-IN")
+
+    asyncio.run(scenario())
+    assert len(calls) == 2
+
+
+def run_against_fake_stt(server_events, audio, keyterms=(), sarvam=None):
     async def scenario():
         received = []
 
@@ -85,7 +129,7 @@ def run_against_fake_stt(server_events, audio, keyterms=()):
 
         async with websockets.serve(server, "127.0.0.1", 0) as running:
             port = running.sockets[0].getsockname()[1]
-            events = [e async for e in Sarvam("k").transcribe_live(
+            events = [e async for e in (sarvam or Sarvam("k")).transcribe_live(
                 microphone(), keyterms=keyterms, url=f"ws://127.0.0.1:{port}")]
         return received, events
 
@@ -105,6 +149,12 @@ def test_live_transcript_round_trip():
     sent = b"".join(base64.b64decode(m["audio"]) for m in received[1:] if m["event"] == "audio_input")
     assert sent == b"\x01\x02" * 4000
     assert [e["text"] for e in events] == ["mandir", "mandir ke peeche"]
+
+
+def test_speech_is_paid_for_by_the_minute():
+    sarvam = Sarvam("k")
+    run_against_fake_stt([{"event": "session.end"}], bytes(32000 * 30), sarvam=sarvam)
+    assert sarvam.spent == pytest.approx(0.49 / 2)
 
 
 def test_too_many_keyterms_are_refused_before_connecting():
