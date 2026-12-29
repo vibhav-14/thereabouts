@@ -32,6 +32,9 @@ interface Props {
   way: Way | null
   shown: number
   noticed: Heard[] // while someone is still speaking
+  movable: boolean // the pin can be dragged
+  moved: Point | null // where someone put it
+  onMove: (to: Point) => void
   onLiveMap: () => void
 }
 
@@ -62,7 +65,7 @@ interface Label {
   at: Point
 }
 
-export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, onLiveMap }: Props) {
+export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, movable, moved, onMove, onLiveMap }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibre>(null)
   const all = useRef(new Map<string, Dot>())
@@ -71,6 +74,9 @@ export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, 
   const labels = useRef<Label[]>([])
   const whole = useRef<Point[]>(null) // the dots the view already fits, if it does
   const change = useRef<() => void>(() => {})
+  const pin = useRef<Marker>(null)
+  const move = useRef(onMove)
+  move.current = onMove
 
   useEffect(() => {
     const view = new MapLibre({
@@ -185,9 +191,9 @@ export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, 
     function drawLabels(w: number, h: number) {
       const edge = padding()
       const taken: number[][] = []
-      if (circle.current) {
-        const pin = view.project([circle.current.at[1], circle.current.at[0]])
-        taken.push([pin.x - 19, pin.y - 48, pin.x + 19, pin.y])
+      if (pin.current) {
+        const { x, y } = view.project(pin.current.getLngLat())
+        taken.push([x - 19, y - 48, x + 19, y])
       }
       const spots = labels.current.map(({ name, at }) => ({ name, ...view.project([at[1], at[0]]) }))
       for (const { x, y } of spots) {
@@ -305,14 +311,48 @@ export function LiveMap({ place, dots, stage, last, found, way, shown, noticed, 
     const element = document.createElement('div')
     element.className = points.length > 1 ? 'milestone at-end' : 'milestone'
     element.innerHTML = MILESTONE
-    const pin = new Marker({ element, anchor: 'bottom' }).setLngLat([lon, lat]).addTo(view)
+    const marker = new Marker({ element, anchor: 'bottom' }).setLngLat([lon, lat]).addTo(view)
+    pin.current = marker
+    const tell = () => {
+      const { lat, lng } = marker.getLngLat()
+      move.current([Number(lat.toFixed(6)), Number(lng.toFixed(6))])
+    }
+    marker.on('drag', change.current)
+    marker.on('dragend', tell)
+    element.addEventListener('keydown', (event) => {
+      const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [0, 0]
+      if ((!x && !y) || !marker.isDraggable()) return
+      event.preventDefault()
+      event.stopPropagation() // or the map moves too
+      const at = view.project(marker.getLngLat())
+      marker.setLngLat(view.unproject([at.x + 6 * x, at.y + 6 * y]))
+      tell()
+    })
     return () => {
-      pin.remove()
+      marker.remove()
+      pin.current = null
     }
   }, [stage, found, dots, way, noticed])
 
+  useEffect(() => {
+    const marker = pin.current
+    if (!marker || !stage?.best) return
+    const element = marker.getElement()
+    marker.setDraggable(movable)
+    element.classList.toggle('movable', movable)
+    element.tabIndex = movable ? 0 : -1
+    element.setAttribute('role', movable ? 'button' : 'img')
+    element.setAttribute('aria-label', movable ? 'Pin. Move it with the arrow keys' : 'Pin')
+    // The circle and the line are about our guess, not about a pin that someone placed.
+    marker.setLngLat([(moved ?? stage.best)[1], (moved ?? stage.best)[0]])
+    circle.current = moved ? null : { at: stage.best, radius: stage.radius }
+    const points = moved ? [] : (way?.line ?? [])
+    if (points.length !== line.current.points.length) line.current = { points, began: 0 }
+    change.current()
+  }, [stage, found, dots, way, noticed, movable, moved])
+
   return (
-    <div className="absolute inset-0" role="img" aria-label={`Map of ${place}, with a dot on every place it could be`}>
+    <div className="absolute inset-0" role="region" aria-label={`Map of ${place}, with a dot on every place it could be`}>
       <div ref={box} className="h-full w-full" />
     </div>
   )

@@ -23,7 +23,7 @@ export interface Stage {
 }
 
 // A kind alone is any temple, with a name it is that temple, and a name alone is a street.
-interface Landmark {
+export interface Landmark {
   kind: string | null
   name: string | null
 }
@@ -75,6 +75,39 @@ export async function spoken(area: string, { kind, name }: Question): Promise<Bl
   return response?.ok ? response.blob().catch(() => null) : null
 }
 
+/** Whether the words alone lead to the pin. "places" is how many places they fit on our map. */
+export interface Check {
+  clear: boolean
+  places: number
+  add: (Landmark & { english: string }) | null
+}
+
+/** Null if it cannot be checked. The pin can still be sent. */
+export async function checkWords(area: string, steps: unknown, pin: Point): Promise<Check | null> {
+  const response = await send('/api/clear', { area, steps, pin })
+  return response?.ok ? response.json().catch(() => null) : null
+}
+
+export type Language = 'kannada' | 'hindi'
+
+export interface Retold {
+  language: Language
+  text: string
+  ticket: string // proves to the server that it wrote the text, when we ask for the voice
+}
+
+export const retell = async (area: string, steps: unknown, add: Landmark | null, language: Language): Promise<Retold> => ({
+  language,
+  ...(await post<{ text: string; ticket: string }>('/api/retell', { area, steps, language, add: add && { kind: add.kind, name: add.name } })),
+})
+
+export async function retoldVoice(retold: Retold): Promise<Blob> {
+  const response = await send('/api/retell/voice', retold)
+  if (!response) throw new Error(OFFLINE)
+  if (!response.ok) throw new Error(await reason(response))
+  return response.blob()
+}
+
 const send = (url: string, data: unknown) =>
   fetch(url, {
     method: 'POST',
@@ -85,7 +118,12 @@ const send = (url: string, data: unknown) =>
 async function post<T>(url: string, data: unknown): Promise<T> {
   const response = await send(url, data)
   if (!response) throw new Error(OFFLINE)
+  if (!response.ok) throw new Error(await reason(response))
+  return response.json().catch(() => null)
+}
+
+/** What the server says went wrong, such as having no credits left today. */
+async function reason(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : OFFLINE)
-  return body
+  return typeof body?.detail === 'string' ? body.detail : OFFLINE
 }

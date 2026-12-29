@@ -78,6 +78,12 @@ body {
   backdrop-filter: brightness(1.75);
 }
 
+.milestone.movable {
+  cursor: grab;
+}
+.milestone.movable:active {
+  cursor: grabbing;
+}
 .milestone svg {
   display: block;
   transform-origin: 50% 100%;

@@ -1,6 +1,6 @@
 # Where things stand
 
-Updated 27 December 2026.
+Updated 29 December 2026.
 
 Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice and web page.
 
@@ -11,6 +11,7 @@ Person A (vibhav-14) has the map engine. Person B (architjagadeb) has the voice 
   combined. See below for how reliable it is.
 - The live map page, voice input and spoken questions are built. See `web/README.md`.
 - There are two areas, Indiranagar and Lajpat Nagar in Delhi. See "Areas" below.
+- The pin can be dragged, the words are checked, and directions go out in Kannada or Hindi. See "Sending" below.
 - The app is ready to go online, see "Public link" below. Someone has to sign in to Railway and add the key.
 - Next: directions from real people in both areas, which architjagadeb collects. The accuracy test is ready for them.
 
@@ -43,6 +44,18 @@ answer take about 6 seconds. Hugging Face now wants a paid plan for apps like th
 - After the trial, the free plan sleeps when nobody visits and may not allow choosing Singapore. If a deployment fails
   then, take `multiRegionConfig` out of `railway.json`.
 - The container itself has not been built on our computers. Its steps were run one by one in a clean folder.
+
+## Sending
+
+- `clear.py` checks whether the words alone lead to the pin, because the person who gets them has not answered our
+  questions. They are clear when 60% of the score is within 100 m of the pin (`CLEAR`, `IN_SIGHT`). Otherwise it
+  suggests a landmark, but only one that really helps (`HELPS`). It uses no credits, so it has its own request limit.
+- `retell.py` translates the steps we understood, not what was said. `is_safe` then looks for every turn, count,
+  distance, side and name. If one is lost it tries once more with codes for the names, and then gives up.
+- Directions with a count past "fifth" are not translated, because we could not check them.
+- The server only speaks a translation that comes with its own ticket, so nobody can have other sentences spoken on
+  our credits. Tickets stop working when the server restarts, and would not work across several copies of it.
+- Translating and speaking both count towards `CREDITS_A_DAY`, at 0.002 credits a letter.
 
 ## Areas
 

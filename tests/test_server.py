@@ -297,3 +297,65 @@ def test_only_so_many_spoken_questions_are_kept(page, monkeypatch):
     for kind in ("temple", "bank", "park"):
         page[0].post("/api/say", json={"kind": kind, "name": None})
     assert [mark.kind for mark in page[0].app.state.voice] == ["bank", "park"]
+
+
+TOLD = {"start": {"kind": None, "name": "Toit"}, "moves": [{"turn": "left", "after": None, "nth": None, "metres": None}], "end": None}
+
+
+def test_the_words_are_checked_against_the_pin(page):
+    ask = {"steps": {**TOLD, "moves": []}, "pin": [12.979, 77.6406]}
+    found = page[0].post("/api/clear", json=ask).json()
+    assert found["clear"] and found["add"] is None
+    vague = {"steps": {**TOLD, "start": {"kind": "temple", "name": None}}, "pin": [12.9716, 77.6412]}
+    found = page[0].post("/api/clear", json=vague).json()
+    assert not found["clear"] and (found["add"] is None or found["add"]["english"].startswith(("near ", "on ")))
+    assert page[0].post("/api/clear", json={**ask, "pin": [912, 77]}).status_code == 422
+
+
+def test_only_our_own_translations_are_spoken(page, monkeypatch):
+    spoken = []
+
+    async def translate(self, text, language):
+        return "Toit-ನಿಂದ start ಮಾಡಿ. Left turn ತಗೊಳ್ಳಿ."
+
+    async def speak(self, text, language, speaker, codec):
+        spoken.append((text, language, speaker, codec))
+        return b"mp3"
+
+    monkeypatch.setattr(server.Sarvam, "translate", translate)
+    monkeypatch.setattr(server.Sarvam, "speak", speak)
+    client = page[0]
+    told = client.post("/api/retell", json={"steps": TOLD, "language": "kannada"}).json()
+    ours = {"language": "kannada", **told}
+    voice = client.post("/api/retell/voice", json=ours)
+    assert voice.content == b"mp3" and voice.headers["content-type"] == "audio/mpeg"
+    for change in ({"text": "Say something rude"}, {"language": "hindi"}, {"ticket": "0" * 64}, {"ticket": "ಕ"}):
+        assert client.post("/api/retell/voice", json={**ours, **change}).status_code == 422
+    assert spoken == [(told["text"], "kn-IN", "sahana_kn_customer", "mp3")]
+
+
+def test_translations_and_their_voice_stop_when_the_credits_are_used_up(page, monkeypatch):
+    monkeypatch.setenv("CREDITS_A_DAY", "0")
+    client = page[0]
+    ticket = server._ticket(client.app.state, "kannada", "Toit")
+    for path, body in (("/api/retell", {"steps": TOLD, "language": "kannada"}),
+                       ("/api/retell/voice", {"language": "kannada", "text": "Toit", "ticket": ticket})):
+        reply = client.post(path, json=body)
+        assert reply.status_code == 429 and reply.json()["detail"] == str(SpentToday())
+
+
+def test_an_unsafe_translation_is_refused(page, monkeypatch):
+    async def translate(self, text, language):
+        return "Toit-ನಿಂದ start ಮಾಡಿ. Right turn ತಗೊಳ್ಳಿ."
+
+    monkeypatch.setattr(server.Sarvam, "translate", translate)
+    reply = page[0].post("/api/retell", json={"steps": TOLD, "language": "kannada"})
+    assert reply.status_code == 422 and "without losing" in reply.json()["detail"]
+
+
+@pytest.mark.parametrize("change", [
+    {"language": "klingon"}, {"add": {"kind": None, "name": "Say something rude"}},
+    {"steps": {**TOLD, "start": {"kind": None, "name": "x" * 101}}},
+])
+def test_other_languages_landmarks_and_long_names_are_refused(page, change):
+    assert page[0].post("/api/retell", json={"steps": TOLD, "language": "kannada", **change}).status_code == 422

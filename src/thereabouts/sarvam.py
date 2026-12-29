@@ -120,10 +120,18 @@ class Sarvam:
             raise SarvamError(f"105B gave no complete answer ({choice.get('finish_reason')})")
         return json.loads(content)
 
-    async def speak(self, text: str, language: str, speaker: str = "shubh_hi_customer") -> bytes:
+    async def speak(self, text: str, language: str, speaker: str = "shubh_hi_customer", codec: str = "wav") -> bytes:
         data = await self._post("/text-to-speech", {
-            "text": text, "language_code": language, "model": "bulbul:v4-flash", "speaker": speaker})
+            "text": text, "language_code": language, "model": "bulbul:v4-flash", "speaker": speaker,
+            "output_audio_codec": codec})
         return base64.b64decode(data["audios"][0])
+
+    async def translate(self, text: str, language: str) -> str:
+        """From English, in the casual way people speak, which keeps names and words like "left" as they are."""
+        data = await self._post("/translate", {
+            "input": text, "source_language_code": "en-IN", "target_language_code": language,
+            "model": "mayura:v1", "mode": "modern-colloquial"})
+        return data["translated_text"]
 
     async def transcribe_live(self, audio: AsyncIterator[bytes], language: str = "auto",
                               keyterms: Sequence[str] = (), url: str = STT_URL

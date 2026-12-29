@@ -83,6 +83,18 @@ def test_each_call_adds_what_it_costs():
     assert sarvam.spent == pytest.approx(0.1 + 0.0125)
 
 
+def test_a_translation_counts_towards_the_limit():
+    async def twice(sarvam):
+        assert await sarvam.translate("x" * 50, "kn-IN") == "ok"
+        with pytest.raises(SpentToday):
+            await sarvam.translate("x", "kn-IN")
+
+    sarvam = client(lambda request: httpx.Response(200, json={"translated_text": "ok"}))
+    sarvam.a_day = 0.1
+    asyncio.run(twice(sarvam))
+    assert sarvam.spent == pytest.approx(0.1)
+
+
 def test_nothing_is_sent_after_the_limit_until_the_next_day(monkeypatch):
     calls = []
 
