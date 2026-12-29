@@ -55,7 +55,33 @@ answer take about 6 seconds. Hugging Face now wants a paid plan for apps like th
 - Directions with a count past "fifth" are not translated, because we could not check them.
 - The server only speaks a translation that comes with its own ticket, so nobody can have other sentences spoken on
   our credits. Tickets stop working when the server restarts, and would not work across several copies of it.
+- The WhatsApp message also has a link for the rider (`link.ts`, `Ride.tsx`, `/api/open`). The understood steps, the pin
+  and the language are in the link, after the `#`. The sender's exact words are not. A link is about 330 letters long.
+- Opening a link in Kannada or Hindi translates the steps again, so it costs credits. If they have run out, the rider
+  still gets the English steps, the map and the pin.
+- Changing the order of the list in `link.ts` breaks links that were already sent.
 - Translating and speaking both count towards `CREDITS_A_DAY`, at 0.002 credits a letter.
+
+## The WhatsApp bot
+
+`whatsapp.py` talks to Meta, and `/api/whatsapp` in `server.py` answers. The setup steps are in the README. It has been
+tried with a pretend Meta and the real Sarvam, but **not yet with real WhatsApp messages**.
+
+- It remembers nothing between messages, so it does not ask our yes and no questions. It asks for a better description.
+- Nobody says which area they mean. The names decide (`_areas_for`). If both fit, it sends a link for each.
+- A circle wider than 500 m (`TOO_WIDE`) gets no link.
+- Voice notes go to Saaras as a whole file, which allows 30 seconds. The website allows 45.
+- `trip_link` writes the same link as `tripLink` in `link.ts`. A test compares them.
+- To let anyone use it, register a phone number of our own with Meta. Meta's rules also ask for a way to reach a person.
+
+## Voice notes
+
+The browser opens the file (`note.ts`) and sends it through `/api/listen`, like the microphone but 8 times faster. The
+server cannot tell the difference. On one made-up sentence in WhatsApp's format (Ogg Opus), Saaras wrote the same words
+at 1, 2, 4 and 8 times the speed and all at once. It has not been tried on a real person's voice note yet.
+
+- Only the first 45 seconds are used. `LONGEST` is in both `note.ts` and `server.py`.
+- Older iPhones may not open Ogg Opus. The page then says that it could not open the file.
 
 ## Areas
 

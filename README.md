@@ -16,6 +16,9 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 
 - **Speak or type** directions in Hindi, English or a mix. The words appear while you talk, and the landmarks you
   name light up on the map straight away.
+- **Add a voice note** that someone sent you, such as one from WhatsApp, and get the place. It uses the first 45 seconds.
+- **Ask on WhatsApp.** Send our number a voice note or a text, and it answers with a button that shows the way. For now
+  it runs on a test number, which only five phones can use.
 - **Watch the doubt shrink.** After each phrase, the places that no longer fit fade away.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
 - **See the way.** When it is sure enough, a line shows the route it understood, past the landmarks you named.
@@ -23,7 +26,9 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 - **Know if they could get lost.** It checks whether your words alone lead to the pin. If they fit several places, it
   suggests a landmark to add.
 - **Send it in Kannada or Hindi,** as text or a voice clip. Every turn, count and name is checked after translating.
-- **Send it.** One tap opens WhatsApp with your directions and the pin written out. You choose who gets it.
+- **Send it.** One tap opens WhatsApp with your directions, the pin and a link written out. You choose who gets it.
+- **The rider sees the way.** The link shows them the pin, the route and the steps in English, Kannada or Hindi, and can
+  read them aloud. It works even though we store nothing, because the directions travel inside the link.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
 It covers two areas so far, each about 3 km across. Switch between them at the top of the page.
@@ -116,6 +121,19 @@ Set `CREDITS_A_DAY` to change that. A restart sets the count back to zero. Each 
 On a host other than Railway, change `_visitor` in `server.py` to read the header that holds the visitor's address.
 Otherwise everyone shares one limit.
 
+## Answer on WhatsApp
+
+This is optional. Without these settings the bot is off, and everything else works.
+
+1. At [developers.facebook.com](https://developers.facebook.com), create an app with the WhatsApp use case. It comes with a
+   test number, which can answer up to five phones that you add.
+2. Add these next to `SARVAM_API_KEY`: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` (its ID, not the number itself),
+   `WHATSAPP_APP_SECRET`, and `WHATSAPP_VERIFY_TOKEN`, which is any long word that you make up.
+3. On a host other than Railway, set `PUBLIC_URL` to the address of the site.
+4. In the app's webhook settings, enter `https://your-site/api/whatsapp` and the same word. Subscribe to `messages`.
+
+The token that Meta shows first stops working within hours.
+
 ## How it works
 
 | Part | Uses |
@@ -129,7 +147,11 @@ Otherwise everyone shares one limit.
 ## Privacy
 
 Directions can describe someone's home, so our server does not store or log them, or any recordings. Speech and
-directions are sent to Sarvam to be understood.
+directions are sent to Sarvam to be understood. A link for a rider holds the directions after its `#`, a part that
+browsers do not send to servers. The rider's page then sends the steps to our server to draw the way, which keeps nothing.
+Anyone who has the link can see the place.
+
+Messages to the WhatsApp bot pass through Meta. We do not store or log them, or the numbers that they come from.
 
 ## Files
 
@@ -146,6 +168,7 @@ directions are sent to Sarvam to be understood.
 - `src/thereabouts/questions.py`: picks the question to ask, and moves the pin after the answer
 - `src/thereabouts/questions_check.py`: measures how much the questions help
 - `src/thereabouts/server.py`: the web server
+- `src/thereabouts/whatsapp.py`: the WhatsApp bot
 - `web/`: the page
 - `src/thereabouts/areas.py`: the areas we cover, with their example directions and local names
 - `src/thereabouts/fetch_map.py`: downloads a fresh copy of an area's map
