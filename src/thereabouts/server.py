@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import hmac
 import math
+import os
 import secrets
 import time
 from collections import deque
@@ -23,6 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -32,7 +34,7 @@ from .engine import Answer, MapEngine
 from .parse import to_steps
 from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, whereabouts, wording
 from .retell import LANGUAGES, retell
-from .sarvam import SAMPLE_RATE, Sarvam, SarvamError
+from .sarvam import SAMPLE_RATE, Sarvam, SarvamError, SpentToday, load_key
 from .spotting import Spotter
 from .steps import Directions, End, Landmark, Move
 from .streets import HALF_RIGHT, StreetMap
@@ -46,7 +48,8 @@ SURE_CIRCLE = 150       # metres. A larger circle is too unsure to draw the way 
 LONGEST = 45            # seconds of speech
 QUIET = 10              # seconds without any audio before we stop waiting
 PER_VISITOR = 20        # requests a minute. Speaking once takes two
-EVERYONE = 600          # requests an hour, so that strangers cannot use up our credits
+EVERYONE = 3000         # requests an hour. More than one visitor can make, so that nobody can shut out the rest
+CREDITS_A_DAY = 100     # so that strangers cannot use them all up. About 300 tries. Set CREDITS_A_DAY to change it
 VOICES_KEPT = 200       # spoken questions kept in memory, so that each is paid for once
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
 
@@ -158,6 +161,10 @@ def guide(key: str) -> Guide:
 async def _lifespan(app: FastAPI):
     for key in AREAS:
         guide(key)                  # now, so that nobody waits for it later
+    try:
+        load_key()
+    except SarvamError as error:
+        print(error)                # the page still opens, but it cannot understand anything
     app.state.voice = {}            # landmark -> the question about it, spoken
     app.state.limit = Limit()
     app.state.checks = Limit()      # these use no credits, so they do not count towards the other limit
@@ -170,6 +177,11 @@ async def _lifespan(app: FastAPI):
 
 app = FastAPI(title="Thereabouts", lifespan=_lifespan)
 app.add_middleware(GZipMiddleware)      # the page is a quarter of the size, which matters on a phone
+
+
+@app.exception_handler(SpentToday)
+async def _spent_today(_: Request, error: SpentToday) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, 429)
 
 
 @app.get("/api/start")
@@ -296,7 +308,8 @@ async def listen(socket: WebSocket) -> None:
 
     "heard" holds the landmarks that are new in them, from our own map, for the page to light up.
     """
-    if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
+    ours = socket.headers.get("host"), socket.headers.get("x-forwarded-host")      # a host may pass on the second
+    if urlsplit(socket.headers.get("origin", "")).netloc not in ours:
         await socket.close(1008)                                # another website is using our server
         return
     await socket.accept()
@@ -320,8 +333,10 @@ async def listen(socket: WebSocket) -> None:
         return
     except Exception as error:      # anything else would leave the page waiting for ever
         print(f"listen failed: {type(error).__name__}")
+        spent = isinstance(error, SpentToday)
+        problem = str(error) if spent else "Could not hear that. Try again, or type the directions."
         try:
-            await socket.send_json({"problem": "Could not hear that. Try again, or type the directions."})
+            await socket.send_json({"problem": problem})
         except (WebSocketDisconnect, RuntimeError):
             return
     await socket.close()
@@ -348,6 +363,7 @@ def _joined(heard: dict[int, str]) -> str:
 def _sarvam(state) -> Sarvam:
     if state.sarvam is None:
         state.sarvam = Sarvam.from_env()
+        state.sarvam.a_day = float(os.environ.get("CREDITS_A_DAY") or CREDITS_A_DAY)
     return state.sarvam
 
 
@@ -365,6 +381,12 @@ def _ours(here: Guide, mark: Mark) -> Landmark:
 
 
 def _visitor(connection: Request | WebSocket) -> str:
+    """On Railway everyone arrives through its proxy, which puts their own address in a header.
+
+    Anywhere else we ignore the header, because a visitor could make it up.
+    """
+    if "RAILWAY_ENVIRONMENT_NAME" in os.environ and (address := connection.headers.get("x-real-ip")):
+        return address
     return connection.client.host if connection.client else ""
 
 

@@ -103,7 +103,8 @@ export const retell = async (area: string, steps: unknown, add: Landmark | null,
 
 export async function retoldVoice(retold: Retold): Promise<Blob> {
   const response = await send('/api/retell/voice', retold)
-  if (!response?.ok) throw new Error('Could not make the voice clip. Try again in a moment.')
+  if (!response) throw new Error(OFFLINE)
+  if (!response.ok) throw new Error(await reason(response))
   return response.blob()
 }
 
@@ -117,7 +118,12 @@ const send = (url: string, data: unknown) =>
 async function post<T>(url: string, data: unknown): Promise<T> {
   const response = await send(url, data)
   if (!response) throw new Error(OFFLINE)
+  if (!response.ok) throw new Error(await reason(response))
+  return response.json().catch(() => null)
+}
+
+/** What the server says went wrong, such as having no credits left today. */
+async function reason(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : OFFLINE)
-  return body
+  return typeof body?.detail === 'string' ? body.detail : OFFLINE
 }

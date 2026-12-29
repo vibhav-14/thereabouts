@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from thereabouts import server
 from thereabouts.areas import AREAS, HOME
 from thereabouts.engine import MapEngine
-from thereabouts.sarvam import MAX_KEYTERMS, SarvamError
+from thereabouts.sarvam import MAX_KEYTERMS, SarvamError, SpentToday
 from thereabouts.steps import Directions, End, Landmark, Move
 from thereabouts.streets import StreetMap
 
@@ -122,7 +122,35 @@ def test_too_many_requests_are_refused(page, monkeypatch):
         assert socket.receive()["type"] == "websocket.close"
 
 
+@pytest.mark.parametrize("on_railway, last", [(True, 200), (False, 429)])
+def test_visitors_are_told_apart_only_where_the_header_can_be_trusted(page, monkeypatch, on_railway, last):
+    client, answers = page
+    answers(Directions(Landmark("temple")))
+    monkeypatch.setattr(server, "PER_VISITOR", 1)
+    if on_railway:
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    else:
+        monkeypatch.delenv("RAILWAY_ENVIRONMENT_NAME", raising=False)
+    replies = [client.post("/api/locate", json={"text": "mandir se"}, headers={"x-real-ip": address}).status_code
+               for address in ("1.1.1.1", "2.2.2.2")]
+    assert replies == [200, last]
+
+
+def test_one_visitor_cannot_use_up_the_requests_of_everyone():
+    assert server.PER_VISITOR * 60 < server.EVERYONE
+
+
 OURS = {"origin": "http://testserver"}
+
+
+def test_visitors_are_told_when_the_credits_for_today_are_used_up(page, monkeypatch):
+    client, _ = page
+    monkeypatch.setenv("CREDITS_A_DAY", "0")
+    told = str(SpentToday())
+    reply = client.post("/api/locate", json={"text": "mandir ke saamne"})
+    assert reply.status_code == 429 and reply.json() == {"detail": told}
+    with client.websocket_connect("/api/listen", headers=OURS) as socket:
+        assert socket.receive_json() == {"problem": told}
 
 
 def fake_speech(monkeypatch, *events, error=None):
@@ -183,9 +211,18 @@ def test_a_speech_problem_is_explained_without_details(page, monkeypatch):
 
 
 def test_other_websites_cannot_use_our_microphone_line(page):
-    with pytest.raises(WebSocketDisconnect):
-        with page[0].websocket_connect("/api/listen", headers={"origin": "https://example.com"}):
-            pass
+    for headers in ({"origin": "https://example.com"}, {}):
+        with pytest.raises(WebSocketDisconnect):
+            with page[0].websocket_connect("/api/listen", headers=headers):
+                pass
+
+
+def test_the_microphone_line_works_behind_a_host_that_renames_us(page, monkeypatch):
+    fake_speech(monkeypatch)
+    names = {"origin": "https://thereabouts.example", "x-forwarded-host": "thereabouts.example"}
+    with page[0].websocket_connect("/api/listen", headers=names) as socket:
+        socket.send_text("stop")
+        assert socket.receive_json()["done"]
 
 
 VAGUE = Directions(Landmark("bar", "Toit"), (Move("right", metres=50), Move("left", nth=1)))
@@ -295,6 +332,16 @@ def test_only_our_own_translations_are_spoken(page, monkeypatch):
     for change in ({"text": "Say something rude"}, {"language": "hindi"}, {"ticket": "0" * 64}, {"ticket": "ಕ"}):
         assert client.post("/api/retell/voice", json={**ours, **change}).status_code == 422
     assert spoken == [(told["text"], "kn-IN", "sahana_kn_customer", "mp3")]
+
+
+def test_translations_and_their_voice_stop_when_the_credits_are_used_up(page, monkeypatch):
+    monkeypatch.setenv("CREDITS_A_DAY", "0")
+    client = page[0]
+    ticket = server._ticket(client.app.state, "kannada", "Toit")
+    for path, body in (("/api/retell", {"steps": TOLD, "language": "kannada"}),
+                       ("/api/retell/voice", {"language": "kannada", "text": "Toit", "ticket": ticket})):
+        reply = client.post(path, json=body)
+        assert reply.status_code == 429 and reply.json()["detail"] == str(SpentToday())
 
 
 def test_an_unsafe_translation_is_refused(page, monkeypatch):
