@@ -55,6 +55,11 @@ answer take about 6 seconds. Hugging Face now wants a paid plan for apps like th
 - Directions with a count past "fifth" are not translated, because we could not check them.
 - The server only speaks a translation that comes with its own ticket, so nobody can have other sentences spoken on
   our credits. Tickets stop working when the server restarts, and would not work across several copies of it.
+- The WhatsApp message also has a link for the rider (`link.ts`, `Ride.tsx`, `/api/open`). The understood steps, the pin
+  and the language are in the link, after the `#`. The sender's exact words are not. A link is about 330 letters long.
+- Opening a link in Kannada or Hindi translates the steps again, so it costs credits. If they have run out, the rider
+  still gets the English steps, the map and the pin.
+- Changing the order of the list in `link.ts` breaks links that were already sent.
 - Translating and speaking both count towards `CREDITS_A_DAY`, at 0.002 credits a letter.
 
 ## Areas

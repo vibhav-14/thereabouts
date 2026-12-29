@@ -312,6 +312,43 @@ def test_the_words_are_checked_against_the_pin(page):
     assert page[0].post("/api/clear", json={**ask, "pin": [912, 77]}).status_code == 422
 
 
+SENT = Directions(Landmark("bar", "Toit"), (Move("left", Landmark("pharmacy"), 2),), End(Landmark("temple"), "opposite"))
+
+
+def test_a_link_shows_the_rider_the_same_way(page):
+    client, answers = page
+    answers(SENT)
+    found = client.post("/api/locate", json={"text": "Toit se..."}).json()
+    link = {"steps": found["steps"], "pin": found["stages"][-1]["best"], "sure": bool(found["way"]["line"])}
+    opened = client.post("/api/open", json=link).json()
+    assert opened == {"phrases": [s["phrase"] for s in found["stages"]], "way": found["way"]}
+    add = {"kind": None, "name": "CMH Road"}
+    assert client.post("/api/open", json={**link, "add": add}).json()["phrases"][-1] == "On CMH Road"
+
+
+def test_a_link_has_no_line_to_a_pin_that_someone_placed(page):
+    link = {"steps": {**TOLD, "moves": []}, "pin": [12.979, 77.6406]}
+    assert page[0].post("/api/open", json={**link, "sure": True}).json()["way"]["line"]
+    assert page[0].post("/api/open", json={**link, "sure": False}).json()["way"]["line"] == []
+
+
+@pytest.mark.parametrize("change", [
+    {"pin": [912, 77]}, {"pin": None}, {"area": "atlantis"}, {"add": {"kind": None, "name": "Say something rude"}},
+    {"steps": {**TOLD, "start": {"kind": None, "name": "x" * 101}}},
+])
+def test_broken_links_are_refused(page, change):
+    assert page[0].post("/api/open", json={"steps": TOLD, "pin": [12.979, 77.6406], "sure": True, **change}).status_code == 422
+
+
+def test_opening_links_does_not_use_up_the_requests_that_cost_credits(page, monkeypatch):
+    monkeypatch.setattr(server, "PER_VISITOR", 2)
+    client, answers = page
+    answers(SENT)
+    link = {"steps": TOLD, "pin": [12.979, 77.6406], "sure": True}
+    assert [client.post("/api/open", json=link).status_code for _ in range(3)] == [200, 200, 429]
+    assert client.post("/api/locate", json={"text": "Toit se..."}).status_code == 200
+
+
 def test_only_our_own_translations_are_spoken(page, monkeypatch):
     spoken = []
 

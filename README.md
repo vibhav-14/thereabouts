@@ -23,7 +23,9 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 - **Know if they could get lost.** It checks whether your words alone lead to the pin. If they fit several places, it
   suggests a landmark to add.
 - **Send it in Kannada or Hindi,** as text or a voice clip. Every turn, count and name is checked after translating.
-- **Send it.** One tap opens WhatsApp with your directions and the pin written out. You choose who gets it.
+- **Send it.** One tap opens WhatsApp with your directions, the pin and a link written out. You choose who gets it.
+- **The rider sees the way.** The link shows them the pin, the route and the steps in English, Kannada or Hindi, and can
+  read them aloud. It works even though we store nothing, because the directions travel inside the link.
 - **Answer up to three questions**, by tapping or by saying "haan", "nahi" or "pata nahi".
 
 It covers two areas so far, each about 3 km across. Switch between them at the top of the page.
@@ -129,7 +131,9 @@ Otherwise everyone shares one limit.
 ## Privacy
 
 Directions can describe someone's home, so our server does not store or log them, or any recordings. Speech and
-directions are sent to Sarvam to be understood.
+directions are sent to Sarvam to be understood. A link for a rider holds the directions after its `#`, a part that
+browsers do not send to servers. The rider's page then sends the steps to our server to draw the way, which keeps nothing.
+Anyone who has the link can see the place.
 
 ## Files
 

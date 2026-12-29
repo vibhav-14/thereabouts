@@ -1,8 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { answer, getStart, type Heard, locate, type Point, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
+import { answer, getStart, type Heard, locate, openTrip, type Point, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
+import { readTrip, type Steps, type Trip } from './link'
 import { LiveMap } from './LiveMap'
 import { understand } from './reply'
 import { Result } from './Result'
+import { Ride } from './Ride'
 import { googleMaps } from './share'
 import { useMic } from './useMic'
 
@@ -11,6 +13,8 @@ const BARS = 32
 const PAUSE_MS = 700 // "nahi" may still become "nahi pata"
 
 const NOTHING: Heard[] = []
+const CLOSE = 150 // metres. The same as SURE_CIRCLE in server.py
+const DAMAGED = 'This link is damaged. Ask for it again, or find a place yourself.'
 
 const CREDITS = [
   ['OpenStreetMap', 'https://www.openstreetmap.org/copyright'],
@@ -32,7 +36,7 @@ export function App() {
   const [moved, setMoved] = useState<Point | null>(null) // where someone dragged the pin
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [steps, setSteps] = useState<unknown>(null)
+  const [steps, setSteps] = useState<Steps | null>(null)
   const [question, setQuestion] = useState<Question | null>(null)
   const [replies, setReplies] = useState<Reply[]>([])
   const [heard, setHeard] = useState('')
@@ -42,6 +46,11 @@ export function App() {
   const levels = useRef<number[]>(Array(BARS).fill(0))
   const [live, setLive] = useState(false)
   const [answered, setAnswered] = useState(0) // stages that came from an answer, not from the directions
+
+  // Someone who was sent a link sees the way straight away.
+  const [trip, setTrip] = useState(() => readTrip(location.hash) ?? null)
+  const [phrases, setPhrases] = useState<string[]>([])
+  const sure = trip !== null && !trip.placed && trip.radius <= CLOSE
 
   const mic = useMic(area, {
     onText: question ? setHeard : setText,
@@ -76,7 +85,38 @@ export function App() {
       (error: Error) => setProblem(error.message),
     )
   }
-  useEffect(() => load(new URLSearchParams(location.search).get('area') ?? ''), [])
+  useEffect(() => {
+    load(trip?.area ?? new URLSearchParams(location.search).get('area') ?? '')
+    if (trip) open(trip)
+    else if (readTrip(location.hash) === null) damaged()
+  }, [])
+
+  function damaged() {
+    history.replaceState(null, '', location.pathname + location.search)
+    setTrip(null)
+    setStages([])
+    setShown(0)
+    setMoved(null)
+    setProblem(DAMAGED)
+  }
+
+  async function open(trip: Trip) {
+    const show = (way: Way | null) => {
+      setWay(way)
+      setMoved(trip.placed ? trip.pin : null)
+      setStages([{ phrase: '', known: true, spots: [], best: trip.pin, radius: trip.radius }])
+      setShown(1)
+    }
+    try {
+      const opened = await openTrip(trip, sure)
+      if (!opened) return damaged()
+      setPhrases(opened.phrases)
+      show(opened.way)
+    } catch (error) {
+      setProblem((error as Error).message) // the pin is in the link, so it still shows
+      show(null)
+    }
+  }
 
   function moveTo(area: string) {
     history.replaceState(null, '', `?${new URLSearchParams({ area })}`) // so that the link can be shared
@@ -232,6 +272,14 @@ export function App() {
   )
 
   function panel() {
+    if (trip) {
+      return (
+        <>
+          <Ride trip={trip} phrases={phrases} close={trip.radius <= CLOSE} />
+          {trouble}
+        </>
+      )
+    }
     if (talking || waiting) {
       return (
         <div>
@@ -339,7 +387,7 @@ export function App() {
         </div>
       )
     }
-    return stage && (
+    return stage && steps && (
       <Result
         area={area}
         text={text}
@@ -377,9 +425,9 @@ export function App() {
           last={stages.at(-1) ?? null}
           found={found}
           way={way}
-          shown={shown}
+          shown={trip ? Infinity : shown}
           noticed={stages.length === 0 && (talking || busy) ? noticed : NOTHING}
-          movable={found && !question}
+          movable={found && !question && !trip}
           moved={moved}
           onMove={setMoved}
           onLiveMap={() => setLive(true)}
@@ -399,8 +447,8 @@ export function App() {
             aria-label="Area"
             value={area}
             onChange={(event) => moveTo(event.target.value)}
-            disabled={!start || busy || talking || (!ready && !problem)}
-            className="block h-12 max-w-full cursor-pointer appearance-none truncate rounded-md bg-night pr-6 text-right text-base disabled:cursor-default disabled:opacity-100"
+            disabled={!start || busy || talking || trip !== null || (!ready && !problem)}
+            className={`block h-12 max-w-full cursor-pointer appearance-none truncate rounded-md bg-night ${trip ? '' : 'pr-6'} text-right text-base disabled:cursor-default disabled:opacity-100`}
           >
             {start ? (
               start.areas.map(({ key, name }) => (
@@ -412,7 +460,7 @@ export function App() {
               <option value={area}>Finding the map…</option>
             )}
           </select>
-          <svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="pointer-events-none absolute top-5 right-1">
+          <svg width="12" height="8" viewBox="0 0 12 8" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={`pointer-events-none absolute top-5 right-1 ${trip ? 'hidden' : ''}`}>
             <path d="M1 1.5l5 5 5-5" />
           </svg>
         </div>

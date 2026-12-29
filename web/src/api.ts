@@ -1,3 +1,5 @@
+import type { Steps, Trip } from './link'
+
 export type Point = [lat: number, lon: number]
 export type Spot = [lat: number, lon: number, share: number]
 
@@ -33,6 +35,15 @@ export interface Question extends Landmark {
   english: string
 }
 
+/** What a rider's link shows. Null if the link is damaged. */
+export async function openTrip({ area, steps, add, pin }: Trip, sure: boolean): Promise<{ phrases: string[]; way: Way } | null> {
+  const response = await send('/api/open', { area, steps, add, pin, sure })
+  if (response?.status === 422) return null
+  if (!response) throw new Error(OFFLINE)
+  if (!response.ok) throw new Error(await reason(response))
+  return response.json()
+}
+
 export interface Reply extends Landmark {
   yes: boolean | null
 }
@@ -52,7 +63,7 @@ export interface Heard {
 export interface Found {
   stages: Stage[]
   way: Way
-  steps: unknown // only handed back to the server with each reply
+  steps: Steps // handed back to the server with each reply
   question: Question | null
 }
 

@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from .areas import AREAS, HOME, Area
 from .clear import check
-from .engine import Answer, MapEngine
+from .engine import Answer, MapEngine, Spot
 from .parse import to_steps
 from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, whereabouts, wording
 from .retell import LANGUAGES, retell
@@ -112,6 +112,13 @@ class Ready(InArea):
 
     steps: Steps
     pin: tuple[Annotated[float, Field(ge=-90, le=90)], Annotated[float, Field(ge=-180, le=180)]]
+
+
+class Opened(Ready):
+    """What a link for the rider holds."""
+
+    add: Mark | None = None
+    sure: bool                      # whether the pin is our own and close enough to draw the way to it
 
 
 class Retell(InArea):
@@ -262,6 +269,18 @@ async def clear(body: Ready, request: Request) -> dict:
             "add": found.add and {**asdict(found.add), "english": whereabouts(found.add)}}
 
 
+@app.post("/api/open")
+async def open_link(body: Opened, request: Request) -> dict:
+    """The phrases and the way for someone who was sent a link. The link holds the directions, so we keep nothing."""
+    if not request.app.state.checks.allows(_visitor(request)):
+        raise HTTPException(429, BUSY)
+    here = guide(body.area)
+    add = _ours(here, body.add) if body.add else None
+    said = Directions.from_dict(body.steps.model_dump())
+    phrases = [phrase for phrase, _ in _phrases(said)] + ([_capital(whereabouts(add))] if add else [])
+    return {"phrases": phrases, "way": await asyncio.to_thread(way, here.engine, said, Spot(*body.pin, 1.0), body.sure)}
+
+
 @app.post("/api/retell")
 async def retell_it(body: Retell, request: Request) -> dict:
     """The directions in another language. The ticket lets the page ask for this text to be spoken."""
@@ -276,7 +295,7 @@ async def retell_it(body: Retell, request: Request) -> dict:
         print(f"retell failed: {type(error).__name__}")
         raise HTTPException(502, "Could not reach the language service. Try again in a moment.") from None
     if not text:
-        raise HTTPException(422, "Could not translate this without losing a turn or a name. Send your own words instead.")
+        raise HTTPException(422, "Could not translate this without losing a turn or a name.")
     return {"text": text, "ticket": _ticket(state, body.language, text)}
 
 
@@ -418,8 +437,8 @@ def _question(about: Landmark | None) -> dict | None:
     return about and {**asdict(about), "hindi": wording(about), "english": in_english(about)}
 
 
-def _stages(engine: MapEngine, said: Directions) -> list[dict]:
-    """The answer after each phrase, so the page can show the doubt shrinking."""
+def _phrases(said: Directions) -> list[tuple[str, Directions]]:
+    """Each phrase in words, with everything said up to it."""
     parts: list[tuple[str, Directions]] = []
     if said.start:
         parts.append((f"From {describe(said.start)}", Directions(said.start)))
@@ -427,8 +446,13 @@ def _stages(engine: MapEngine, said: Directions) -> list[dict]:
         parts.append((describe_move(move), Directions(said.start, said.moves[:i])))
     if said.end and (said.end.near or said.end.metres):
         parts.append((describe_end(said.end), said))
+    return parts
+
+
+def _stages(engine: MapEngine, said: Directions) -> list[dict]:
+    """The answer after each phrase, so the page can show the doubt shrinking."""
     streets = engine.map
-    return [_stage(streets, phrase, _known(streets, so_far), engine.locate(so_far)) for phrase, so_far in parts]
+    return [_stage(streets, phrase, _known(streets, so_far), engine.locate(so_far)) for phrase, so_far in _phrases(said)]
 
 
 def _stage(streets: StreetMap, phrase: str, known: bool, answer: Answer) -> dict:
@@ -485,7 +509,10 @@ def describe_end(end: End) -> str:
     words = [f"{end.metres:.0f} m on"] if end.metres else []
     if end.near:
         words.append(f"{end.side or 'near'} {describe(end.near)}")
-    text = ", ".join(words)
+    return _capital(", ".join(words))
+
+
+def _capital(text: str) -> str:
     return text[0].upper() + text[1:]
 
 
