@@ -1,10 +1,12 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { answer, getStart, type Heard, locate, openTrip, type Point, type Question, type Reply, spoken, type Stage, type Start, type Way } from './api'
+import { LINK } from './Languages'
 import { readTrip, type Steps, type Trip } from './link'
 import { LiveMap } from './LiveMap'
 import { understand } from './reply'
 import { Result } from './Result'
 import { Ride } from './Ride'
+import { LONGEST } from './note'
 import { googleMaps } from './share'
 import { useMic } from './useMic'
 
@@ -42,6 +44,8 @@ export function App() {
   const [heard, setHeard] = useState('')
   const voice = useRef<HTMLAudioElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const [note, setNote] = useState<'none' | 'whole' | 'cut'>('none') // a voice note, or only its beginning
   const bars = useRef<HTMLDivElement>(null)
   const levels = useRef<number[]>(Array(BARS).fill(0))
   const [live, setLive] = useState(false)
@@ -57,9 +61,10 @@ export function App() {
     onDone: (said) => {
       if (question) return replyAloud(said)
       if (said.length >= 3) find(said)
-      else setProblem('Nothing heard. Try again a little closer to the microphone.')
+      else setProblem(note === 'none' ? 'Nothing heard. Try again a little closer to the microphone.' : 'No words heard in this voice note. Try another one.')
     },
     onProblem: setProblem,
+    onCut: () => setNote('cut'),
     onHeard: (landmarks) => {
       if (!question) setNoticed((before) => [...before, ...landmarks])
     },
@@ -200,11 +205,23 @@ export function App() {
   function talk() {
     voice.current?.pause()
     if (question) setHeard('')
-    else setText('')
+    else {
+      setText('')
+      setNote('none')
+    }
     setNoticed([])
     levels.current.fill(0)
     setProblem('')
     mic.start()
+  }
+
+  function hearNote(recording: File) {
+    setText('')
+    setNote('whole')
+    setNoticed([])
+    levels.current.fill(0)
+    setProblem('')
+    mic.play(recording)
   }
 
   async function find(text: string) {
@@ -233,6 +250,7 @@ export function App() {
     event.preventDefault()
     if (talking) return
     setNoticed([])
+    setNote('none')
     if (text.trim().length >= 3 && !busy) find(text.trim())
     else box.current?.focus()
   }
@@ -260,6 +278,9 @@ export function App() {
     </button>
   )
 
+  const shortened = note === 'cut' && stages.length > 0 && (
+    <p className="mt-3 leading-snug text-soft">Only the first {LONGEST} seconds of the voice note were used.</p>
+  )
   const trouble = problem && (
     <p role="alert" className="mt-3 font-semibold text-stop">
       {problem}{' '}
@@ -284,7 +305,7 @@ export function App() {
       return (
         <div>
           <p lang="hi" className={`min-h-[2lh] text-2xl leading-tight font-semibold ${said ? '' : 'text-soft'}`}>
-            {said || (question ? 'Say haan, nahi or pata nahi' : 'Listening…')}
+            {said || (question ? 'Say haan, nahi or pata nahi' : note === 'none' ? 'Listening…' : 'Hearing the voice note…')}
           </p>
           <div ref={bars} className="mt-4 flex h-8 items-center justify-between" aria-hidden="true">
             {levels.current.map((_, i) => (
@@ -292,7 +313,7 @@ export function App() {
             ))}
           </div>
           <button type="button" onClick={() => mic.stop()} disabled={mic.state !== 'listening'} className="button button-main mt-4 h-14 w-full text-lg">
-            {waiting || mic.state === 'finishing' ? 'Finding the place…' : mic.state === 'starting' ? 'Starting…' : 'Done'}
+            {waiting || mic.state === 'finishing' ? 'Finding the place…' : mic.state === 'starting' ? 'Starting…' : mic.state === 'hearing' ? 'Hearing it…' : 'Done'}
           </button>
         </div>
       )
@@ -321,6 +342,22 @@ export function App() {
               Find
             </button>
           </div>
+          <input
+            ref={file}
+            type="file"
+            accept="audio/*,.ogg,.opus,.m4a"
+            hidden
+            onChange={({ target }) => {
+              if (target.files?.[0]) hearNote(target.files[0])
+              target.value = '' // so that the same file can be picked again
+            }}
+          />
+          <p className="mt-2 text-soft">
+            Got a voice note?{' '}
+            <button type="button" disabled={busy || !ready || talking} onClick={() => file.current?.click()} className={`${LINK} py-2`}>
+              Add it
+            </button>
+          </p>
           {trouble}
           {ready && (
             <div className="mt-4">
@@ -332,6 +369,7 @@ export function App() {
                       type="button"
                       onClick={() => {
                         setNoticed([])
+                        setNote('none')
                         find(example)
                       }}
                       className="block w-full cursor-pointer truncate py-3 text-left font-medium underline-offset-4 hover:underline"
@@ -382,6 +420,7 @@ export function App() {
             ))}
           </div>
           <div className="mt-2">{micButton('Say it')}</div>
+          {shortened}
           {trouble}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4">{mapsLink('py-2 font-semibold underline underline-offset-4')}{changeButton}</div>
         </div>
@@ -397,6 +436,7 @@ export function App() {
         moved={moved}
         onPutBack={() => setMoved(null)}
       >
+        {shortened}
         {trouble}
         <div className="mt-1">{changeButton}</div>
       </Result>

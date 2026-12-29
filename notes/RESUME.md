@@ -62,6 +62,15 @@ answer take about 6 seconds. Hugging Face now wants a paid plan for apps like th
 - Changing the order of the list in `link.ts` breaks links that were already sent.
 - Translating and speaking both count towards `CREDITS_A_DAY`, at 0.002 credits a letter.
 
+## Voice notes
+
+The browser opens the file (`note.ts`) and sends it through `/api/listen`, like the microphone but 8 times faster. The
+server cannot tell the difference. On one made-up sentence in WhatsApp's format (Ogg Opus), Saaras wrote the same words
+at 1, 2, 4 and 8 times the speed and all at once. It has not been tried on a real person's voice note yet.
+
+- Only the first 45 seconds are used. `LONGEST` is in both `note.ts` and `server.py`.
+- Older iPhones may not open Ogg Opus. The page then says that it could not open the file.
+
 ## Areas
 
 `areas.py` describes each area: centre, example directions, names for Saaras to listen for, and `known_as` for streets

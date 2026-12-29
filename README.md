@@ -16,6 +16,7 @@ We are building this for the Sarvam Year-End Hackathon, 25 to 29 December 2026.
 
 - **Speak or type** directions in Hindi, English or a mix. The words appear while you talk, and the landmarks you
   name light up on the map straight away.
+- **Add a voice note** that someone sent you, such as one from WhatsApp, and get the place. It uses the first 45 seconds.
 - **Watch the doubt shrink.** After each phrase, the places that no longer fit fade away.
 - **See how sure it is.** The circle around the pin is small when it is confident and large when it is not.
 - **See the way.** When it is sure enough, a line shows the route it understood, past the landmarks you named.

@@ -20,7 +20,8 @@ address it prints. It sends `/api` requests to the server on port 8000.
   landmarks it notices in them.
   Each of them takes the `area`, such as `lajpat-nagar`, and uses Indiranagar without one.
 - `src/reply.ts`: understands "haan", "nahi" and "pata nahi"
-- `src/useMic.ts` and `public/mic.js`: the microphone
+- `src/useMic.ts` and `public/mic.js`: the microphone, and sending a voice note down the same line
+- `src/note.ts`: opens a voice note
 - `src/LiveMap.tsx`: the map, dots, circle, pin, the way and the names of landmarks
 - `src/Result.tsx`: the result, the clear check, languages and sending
 - `src/Languages.tsx`: the directions in Kannada or Hindi, with their voice clip
