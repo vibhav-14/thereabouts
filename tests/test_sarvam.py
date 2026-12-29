@@ -9,7 +9,7 @@ import httpx
 import pytest
 import websockets
 
-from thereabouts.sarvam import Sarvam, SarvamError, SpentToday
+from thereabouts.sarvam import Sarvam, SarvamError, SpentToday, TooLong
 from thereabouts.steps import SCHEMA
 
 
@@ -93,6 +93,25 @@ def test_a_translation_counts_towards_the_limit():
     sarvam.a_day = 0.1
     asyncio.run(twice(sarvam))
     assert sarvam.spent == pytest.approx(0.1)
+
+
+def test_a_voice_note_is_sent_as_a_file_and_counted():
+    def handler(request):
+        assert request.url.path == "/speech-to-text" and b"audio/ogg\r\n" in request.content
+        assert b"saaras:v4" in request.content and "मंदिर".encode() in request.content
+        return httpx.Response(200, json={"transcript": "mandir ke peeche"})
+
+    sarvam = client(handler)
+    assert asyncio.run(sarvam.transcribe(b"sound", ["मंदिर"])) == "mandir ke peeche"
+    assert sarvam.spent == pytest.approx(0.245)
+
+
+@pytest.mark.parametrize("message, kind", [
+    ("Audio duration exceeds the maximum limit of 30 seconds. Please use the batch API", TooLong), ("Failed", SarvamError)])
+def test_a_voice_note_that_is_too_long_can_be_told_apart(message, kind):
+    with pytest.raises(SarvamError) as error:
+        asyncio.run(client(lambda _: httpx.Response(400, json={"error": {"message": message}})).transcribe(b"sound"))
+    assert type(error.value) is kind
 
 
 def test_nothing_is_sent_after_the_limit_until_the_next_day(monkeypatch):

@@ -22,9 +22,9 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -32,25 +32,28 @@ from .areas import AREAS, HOME, Area
 from .clear import check
 from .engine import Answer, MapEngine, Spot
 from .parse import to_steps
-from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, whereabouts, wording
+from .questions import MOST_QUESTIONS, Questions, Reply, a_kind, in_english, landmarks_in, whereabouts, wording
 from .retell import LANGUAGES, retell
-from .sarvam import SAMPLE_RATE, Sarvam, SarvamError, SpentToday, load_key
+from .sarvam import MAX_KEYTERMS, SAMPLE_RATE, Sarvam, SarvamError, SpentToday, TooLong, load_key
 from .spotting import Spotter
 from .steps import Directions, End, Landmark, Move
 from .streets import HALF_RIGHT, StreetMap
 from .way import way
+from .whatsapp import BOTH, FOUND, HELP, ROUGH, SORRY, TOO_LONG, UNKNOWN, VAGUE, Message, WhatsApp, trip_link
 
 PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 LIKELY = 0.8            # the circle holds this much of the score
 FAINTEST = 0.02         # leave out dots with less than this much of the best dot's score: nobody can see them
 SMALLEST_CIRCLE = 40    # metres. The engine treats places closer than this as one
 SURE_CIRCLE = 150       # metres. A larger circle is too unsure to draw the way to the pin
+TOO_WIDE = 500          # metres. A link to a larger circle than this would help nobody on WhatsApp
 LONGEST = 45            # seconds of speech
 QUIET = 10              # seconds without any audio before we stop waiting
 PER_VISITOR = 20        # requests a minute. Speaking once takes two
 EVERYONE = 3000         # requests an hour. More than one visitor can make, so that nobody can shut out the rest
 CREDITS_A_DAY = 100     # so that strangers cannot use them all up. About 300 tries. Set CREDITS_A_DAY to change it
 VOICES_KEPT = 200       # spoken questions kept in memory, so that each is paid for once
+ALIKE = 0.1             # two areas fit equally well if the names match this closely in both
 ORDINAL = {1: "First", 2: "Second", 3: "Third"}
 
 
@@ -177,7 +180,11 @@ async def _lifespan(app: FastAPI):
     app.state.checks = Limit()      # these use no credits, so they do not count towards the other limit
     app.state.secret = secrets.token_bytes(32)
     app.state.sarvam = None
+    app.state.whatsapp = WhatsApp.from_env()
+    app.state.seen = deque(maxlen=1000)     # messages we have answered, because Meta may send one twice
     yield
+    if app.state.whatsapp:
+        await app.state.whatsapp.http.aclose()
     if app.state.sarvam:
         await app.state.sarvam.__aexit__()
 
@@ -319,6 +326,90 @@ async def retell_aloud(body: Retold, request: Request) -> Response:
 def _ticket(state, language: str, text: str) -> str:
     """Only we can make one, so nobody can have other sentences spoken on our credits."""
     return hmac.new(state.secret, f"{language}\n{text}".encode(), hashlib.sha256).hexdigest()
+
+
+@app.get("/api/whatsapp")
+def whatsapp_check(request: Request) -> PlainTextResponse:
+    """Meta asks this once, to see that the address is ours."""
+    chat, asked = request.app.state.whatsapp, request.query_params
+    if not chat or not hmac.compare_digest(asked.get("hub.verify_token", "").encode(), chat.verify_word.encode()):
+        raise HTTPException(403)
+    return PlainTextResponse(asked.get("hub.challenge", ""))
+
+
+@app.post("/api/whatsapp")
+async def whatsapp(request: Request, later: BackgroundTasks) -> dict:
+    """Takes messages from Meta. The answers go out afterwards, because Meta sends a message again if we are slow."""
+    state = request.app.state
+    body = await request.body()
+    if not state.whatsapp or not state.whatsapp.is_from_meta(body, request.headers.get("x-hub-signature-256", "")):
+        raise HTTPException(403)
+    for message in state.whatsapp.messages(body):
+        if message.id not in state.seen:
+            state.seen.append(message.id)
+            later.add_task(_answer_message, state, message)
+    return {}
+
+
+async def _answer_message(state, message: Message) -> None:
+    # Their number is not kept, not even in memory
+    who = hmac.new(state.secret, message.sender.encode(), hashlib.sha256).hexdigest()
+    link = None
+    try:
+        text, link = await _found_for(state, message) if state.limit.allows(who) else (BUSY, None)
+    except TooLong:
+        text = TOO_LONG
+    except SpentToday as error:
+        text = str(error)
+    except Exception as error:      # anything else would leave them without an answer
+        print(f"whatsapp failed: {type(error).__name__}")
+        text = SORRY
+    try:
+        await state.whatsapp.send(message.to, text, link)
+    except httpx.HTTPStatusError as error:
+        print(f"whatsapp answer refused: {error.response.status_code}")
+    except httpx.HTTPError as error:
+        print(f"whatsapp answer failed: {type(error).__name__}")
+
+
+async def _found_for(state, message: Message) -> tuple[str, str | None]:
+    """The answer to one message, and the link for its button."""
+    areas = " and ".join(area.name for area in AREAS.values())
+    help_them = HELP.format(example=HOME.examples[0], areas=areas), None
+    said = message.text
+    if message.voice:
+        names = [name for area in AREAS.values() for name in area.listen_for[:MAX_KEYTERMS // len(AREAS)]]
+        said = await _sarvam(state).transcribe(await state.whatsapp.recording(message.voice), names)
+    if len(said.strip()) < 3:
+        return help_them
+    directions = await to_steps(_sarvam(state), said[:400])
+    if not _phrases(directions):
+        return help_them
+    fitting = _areas_for(directions)
+    if not fitting:
+        return UNKNOWN.format(areas=areas), None
+    links = []
+    for here in fitting:
+        last = (await asyncio.to_thread(_stages, here.engine, directions))[-1]
+        if last["best"] and last["radius"] <= TOO_WIDE:
+            links.append((here, last["radius"], trip_link(state.whatsapp.site, here.area.key, directions,
+                                                          last["best"], last["radius"])))
+    if not links:
+        return VAGUE.format(areas=areas), None
+    if len(fitting) > 1:
+        return "\n\n".join([BOTH, *(f"{here.area.name}: {link}" for here, _, link in links)]), None
+    _, radius, link = links[0]
+    understood = "\n".join(f"{i}. {phrase}" for i, (phrase, _) in enumerate(_phrases(directions), 1))
+    return f"{(FOUND if radius <= SURE_CIRCLE else ROUGH).format(radius=radius)}\n\n{understood}", link
+
+
+def _areas_for(said: Directions) -> list[Guide]:
+    """The area whose map fits the names best. Every area if there were none, such as "mandir se left"."""
+    named = [landmark for landmark in landmarks_in(said) if landmark.name]
+    maps = {key: guide(key).engine.map for key in AREAS}
+    fits = {key: sum(_fit(streets, one) for one in named if streets.has_name(one)) for key, streets in maps.items()}
+    best = max(fits.values())
+    return [] if named and not best else [guide(key) for key, fit in fits.items() if fit > best - ALIKE]
 
 
 @app.websocket("/api/listen")
@@ -475,7 +566,11 @@ def _known(streets: StreetMap, so_far: Directions) -> bool:
     if newest is None:
         return True
     # A named hotel that we do not have still finds every other hotel, but with a low score.
-    return max((streets.find(newest) or {}).values(), default=0.0) > HALF_RIGHT
+    return _fit(streets, newest) > HALF_RIGHT
+
+
+def _fit(streets: StreetMap, landmark: Landmark) -> float:
+    return max((streets.find(landmark) or {}).values(), default=0.0)
 
 
 def circle(streets: StreetMap, answer: Answer) -> int:

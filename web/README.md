@@ -16,6 +16,7 @@ address it prints. It sends `/api` requests to the server on port 8000.
   `POST /api/open` gives the phrases and the way for a rider's link.
   `POST /api/clear` checks whether the words alone lead to the pin. `POST /api/retell` writes the directions in
   Kannada or Hindi, and `POST /api/retell/voice` speaks them.
+  `/api/whatsapp` takes messages from Meta.
   `/api/listen` takes live sound from the microphone and sends back the words, with the
   landmarks it notices in them.
   Each of them takes the `area`, such as `lajpat-nagar`, and uses Indiranagar without one.

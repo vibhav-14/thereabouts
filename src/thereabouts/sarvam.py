@@ -24,11 +24,16 @@ MAX_KEYTERM_LENGTH = 64
 MINUTE_HEARD = 0.49
 LETTER = 2 / 1000               # spoken or translated
 TOKEN = {"prompt_tokens": 10 / 1e6, "completion_tokens": 25 / 1e6}
+LONGEST_FILE = 30               # seconds. The most that Saaras hears in a whole file
 INDIA = 5.5 * 3600              # seconds ahead of UTC, so that a day starts at midnight in India
 
 
 class SarvamError(RuntimeError):
     pass
+
+
+class TooLong(SarvamError):
+    """The recording is longer than LONGEST_FILE."""
 
 
 class SpentToday(RuntimeError):
@@ -81,10 +86,10 @@ class Sarvam:
         if self.a_day is not None and self.spent >= self.a_day:
             raise SpentToday()
 
-    async def _post(self, path: str, body: dict) -> dict:
+    async def _post(self, path: str, body: dict, files: dict | None = None) -> dict:
         self._check()
         for attempt in range(4):
-            response = await self.http.post(path, json=body)
+            response = await self.http.post(path, **({"data": body, "files": files} if files else {"json": body}))
             if response.status_code not in RETRY or attempt == 3:
                 break
             await asyncio.sleep(self.backoff * 2 ** attempt)
@@ -132,6 +137,20 @@ class Sarvam:
             "input": text, "source_language_code": "en-IN", "target_language_code": language,
             "model": "mayura:v1", "mode": "modern-colloquial"})
         return data["translated_text"]
+
+    async def transcribe(self, recording: bytes, keyterms: Sequence[str] = ()) -> str:
+        """What is said in a whole file, such as a WhatsApp voice note."""
+        try:
+            # Saaras refuses "audio/ogg; codecs=opus", which is what WhatsApp calls its voice notes.
+            data = await self._post("/speech-to-text", {
+                "model": "saaras:v4", "language_code": "unknown",
+                "keyterms": json.dumps(list(keyterms), ensure_ascii=False)}, {"file": ("note.ogg", recording, "audio/ogg")})
+        except SarvamError as error:
+            if "maximum limit of 30 seconds" in str(error):
+                raise TooLong(str(error)) from None
+            raise
+        self.spent += MINUTE_HEARD * LONGEST_FILE / 60      # we do not know the length, so count the most it can be
+        return data["transcript"]
 
     async def transcribe_live(self, audio: AsyncIterator[bytes], language: str = "auto",
                               keyterms: Sequence[str] = (), url: str = STT_URL

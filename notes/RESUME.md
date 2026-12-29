@@ -62,6 +62,18 @@ answer take about 6 seconds. Hugging Face now wants a paid plan for apps like th
 - Changing the order of the list in `link.ts` breaks links that were already sent.
 - Translating and speaking both count towards `CREDITS_A_DAY`, at 0.002 credits a letter.
 
+## The WhatsApp bot
+
+`whatsapp.py` talks to Meta, and `/api/whatsapp` in `server.py` answers. The setup steps are in the README. It has been
+tried with a pretend Meta and the real Sarvam, but **not yet with real WhatsApp messages**.
+
+- It remembers nothing between messages, so it does not ask our yes and no questions. It asks for a better description.
+- Nobody says which area they mean. The names decide (`_areas_for`). If both fit, it sends a link for each.
+- A circle wider than 500 m (`TOO_WIDE`) gets no link.
+- Voice notes go to Saaras as a whole file, which allows 30 seconds. The website allows 45.
+- `trip_link` writes the same link as `tripLink` in `link.ts`. A test compares them.
+- To let anyone use it, register a phone number of our own with Meta. Meta's rules also ask for a way to reach a person.
+
 ## Voice notes
 
 The browser opens the file (`note.ts`) and sends it through `/api/listen`, like the microphone but 8 times faster. The
